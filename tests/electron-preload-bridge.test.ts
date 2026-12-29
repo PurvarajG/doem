@@ -16,6 +16,7 @@ const CALLS = [
   'ipcRenderer.invoke("doem:get-presence", { from: fromISO, to: toISO })',
   'ipcRenderer.send("doem:capture-close")',
   'ipcRenderer.send("doem:capture-saved")',
+  'ipcRenderer.send("doem:capture-resize", height)',
 ];
 
 test("preload carries each new literal channel call", () => {

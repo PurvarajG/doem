@@ -1,9 +1,13 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import BoardCard from "@/components/board/BoardCard";
 import { emptyWorkspace, makeTask, renderWorkspace } from "./harness";
 import type { Task } from "@/lib/types";
+
+process.env.TZ = "America/Los_Angeles";
+
+vi.mock("@/lib/useNow", () => ({ useNow: () => new Date("2026-11-13T09:28:00.000Z") }));
 
 const TODAY = "2026-11-13";
 const TASK_ID = "11111111-1111-4111-8111-111111111111";
@@ -129,5 +133,27 @@ describe("BoardCard", () => {
     await screen.findByText("Write the plan");
     expect(container.querySelector(".opacity-0")).toBeNull();
     expect(container.querySelector("li")?.className).toContain("opacity-60");
+  });
+
+  test("the running card counts the timer so far", async () => {
+    const { container } = renderCard({ minutes: 60 }, { running: entry({}) });
+    await screen.findByText("Running");
+    expect(container.querySelector("li")).toHaveTextContent("Tracked 28m of 1h");
+    const bar = screen.getByTestId("card-progress").firstElementChild as HTMLElement;
+    expect(parseFloat(bar.style.width)).toBeGreaterThan(0);
+  });
+
+  test("done today goes by the local day", async () => {
+    renderCard({ status: "done", completedAt: "2026-11-14T02:00:00.000Z" });
+    expect(await screen.findByText("Done today")).toBeInTheDocument();
+  });
+
+  test("an estimate nobody gave reads as a guess", async () => {
+    const a = renderCard({ noEstimate: true, minutes: 30 });
+    expect(await screen.findByText("about 30m")).toBeInTheDocument();
+    a.unmount();
+    const b = renderCard({ noEstimate: true, minutes: 30 }, { running: entry({}) });
+    await screen.findByText("Running");
+    expect(b.container.querySelector("li")).toHaveTextContent("Tracked 28m of about 30m");
   });
 });

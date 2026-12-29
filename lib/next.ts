@@ -23,6 +23,17 @@ export function isBlocked(task: Task, byId: Map<string, Task>): boolean {
 
 type Signal = { weight: number; text: string };
 
+/** A due time counts once the minutes left are at most the task's own length plus this. */
+const DUE_NEAR_MINUTES = 60;
+
+/** True when the task is due later today and that time is not near yet. */
+function isDueLater(task: Task, today: string, now: Date): boolean {
+  if (!task.dueTime || task.scheduled !== today) return false;
+  const [h, m] = task.dueTime.split(":").map(Number);
+  const minutesLeft = h * 60 + m - (now.getHours() * 60 + now.getMinutes());
+  return minutesLeft > task.minutes + DUE_NEAR_MINUTES;
+}
+
 function priorityRank(task: Task): number {
   // 1 is the most urgent; 0 means no priority and sorts last.
   return task.priority === 0 ? 4 : task.priority;
@@ -60,7 +71,7 @@ function signalsFor(
   if (task.id === runningTaskId) signals.push({ weight: 40, text: "Timer running" });
   if (task.committedOn === today) signals.push({ weight: 30, text: "Committed today" });
 
-  if (task.dueTime && task.scheduled === today) {
+  if (task.dueTime && task.scheduled === today && !isDueLater(task, today, now)) {
     signals.push({ weight: 25, text: `Due ${fmtTime(task.dueTime)}` });
   }
 
@@ -121,12 +132,13 @@ export function rankSuggestions(
         .sort((a, b) => b.weight - a.weight)
         .slice(0, 2)
         .map((s) => s.text);
-      return { task, score, reasons };
+      return { task, score, reasons, dueLater: isDueLater(task, today, now) };
     });
 
   scored.sort(
     (a, b) =>
       b.score - a.score ||
+      Number(a.dueLater) - Number(b.dueLater) ||
       priorityRank(a.task) - priorityRank(b.task) ||
       (a.task.scheduled ?? "9999-99-99").localeCompare(b.task.scheduled ?? "9999-99-99") ||
       a.task.sortOrder - b.task.sortOrder ||

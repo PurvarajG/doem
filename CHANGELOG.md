@@ -2,6 +2,115 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.0] - 2026-12-29
+
+### Added
+- Doem copies its database once a day and keeps the last 7 copies on this Mac, in the backups folder beside its data. If the database won't open, it offers to put a copy back and keeps the damaged files. Today warns you when no copy has been made for more than two days, and can try again.
+- Settings > Your data exports everything as one JSON file.
+- Settings > Today > Hours to plan: how much a day can hold, tasks and events together. It is 8 hours until you change it. What's new asks for your number once.
+- The weekly reset has its own name and end. Today offers it from your reset day until you finish it, for up to six days, and the command menu opens it any day. It shows the week ahead, planned against room with carried-over tasks counted, and brings back up to five project tasks without a date that you haven't touched for a while.
+- Wrap up can move a leftover to any day of the coming week, and moving a task to a day that is then over says by how much.
+- Quick add: type # to pick a project by any part of its name, including names with spaces. Words that will leave the title are marked before you press Return, and Undo brings back the line as you typed it.
+- Quick add understands every monday, every day, every week and every month.
+- Record time asks when you started, suggests a free slot, and won't cover time that is already tracked.
+- Undo for deleting a time entry, moving a project between folders, deleting a folder, and filling a gap in Tracking.
+- A welcome for new installs: what Doem does, how many hours you can plan, and your first task.
+
+### Changed
+- A day is full when it reaches your hours to plan, not after all your waking hours. Waking hours still set the calendar and tracking.
+- Free time leaves out calendar events, on Today, Next 7 days, the Inbox and the weekly reset. The day's schedule places tasks around them. Today's schedule calls empty time Open; Free means what is left of your hours to plan.
+- Time already tracked on a task comes off what it still needs. A task over several days is spread over the days it has left.
+- Today shows Left to do, with the whole day's plan under it, in place of the comparison with last week. The line under the date counts today's tasks and names carried-over ones apart.
+- Tracked is the same number on Today, Tracking and Wrap up. It counts everything you tracked, including activities and the running timer, by calendar day.
+- Plan accuracy scores finished tasks only, and leaves out tasks nobody estimated.
+- Quick add keeps everyday words. Tom, tod and inbox are only words now; use nodate for no day. Sun, sat, daily, weekly, monthly and 3d count only at the end of the line. 1h 30m adds up to one estimate.
+- A task added without an estimate still plans as 30 minutes, shown as about 30m, and the Inbox counts it as missing one.
+- Up next leaves an evening task until its time is near.
+- A ticked task keeps its place for a second in list views, so the list doesn't move under the pointer.
+- Inbox, Carried over, Wrap up and weekly reset rows show their buttons without hovering.
+- Today's Day view lists tasks without a time apart from the hours. The calendar's Day and Week views draw meetings at their real length, side by side with tasks at the same time.
+- Starting a task while an activity is being timed offers Switch, as it does between two tasks.
+- A board's columns are called columns everywhere, and checkboxes are easier to hit.
+- On a new install, Claude Code awareness is on. An existing one keeps its setting; the switch is in Settings > Desktop.
+
+### Fixed
+- A task's title, notes and tags save as you type, so Esc or closing the window doesn't lose them. If a save fails, the text stays in its field with Try again, also after you open another task, day or page, until you discard it or quit Doem. Descriptions of tracked time do the same.
+- A date typed in a task's panel or on the calendar saves once, when you finish, not on every key.
+- Titles, notes, quick-add lines, the notepad and descriptions of tracked time are never cut. Text over a limit is refused with a message, and task notes can be up to 100,000 characters.
+- A brain dump is kept until you add it, even if you leave the page.
+- The next copy of a repeating task keeps its checklist, unticked, and its number of days. Repeat can be set back to Never.
+- Monthly tasks on the 29th to 31st return to their day after a shorter month. One that already slipped to the 28th needs its date set once.
+- Delete forever keeps the time you tracked, under the task's name.
+- The Focus Work category can't be deleted, and comes back at startup if it is missing, so task timers always work.
+- Finishing a task or moving it to the trash stops its timer, and stopping a timer clears it everywhere at once.
+- A task that expires stays until its last day is over.
+- Messages say where tasks really go: a project task without a date stays in its project, not the Inbox.
+- Moving a task to another day takes it out of Today's 3 however you move it, unless its days still include today, and Undo puts it back. Push back a week moves the date too, and can be undone.
+- Remove their dates, under Carried over, works when one of the tasks spans several days.
+- The commit target on a Today row works with the mouse. Double-clicking a checkbox or a button on a row acts on one task, not two, and double-clicking Delete on a session deletes one. Tasks finished in a row share one Undo, and messages name the task.
+- D opens a list of days to pick from. It used to move the task to tomorrow.
+- After X, T, Y or D, J and K carry on from the same place in the list. Task keys act on the task that has keyboard focus before the one under the pointer.
+- A task you have just kept, moved or edited leaves Gone quiet.
+- Task titles in the weekly reset's Gone quiet list stay readable at the default window width in Comfortable density.
+- When Claude Code awareness is off, Doem reads no Claude Code files, including at launch.
+- The whole open folder takes a dropped project, including Drag projects here.
+- Sessions, board cards and project totals go by your own day, and cards and totals count the running timer.
+- Durations and numbers are no longer cut off on cards and tiles, and the capture window keeps what you type readable beside its details.
+- Date and time icons show in dark mode.
+- VoiceOver hears the name of every page, and hears once when a timer stops, a gap is filled, a task joins today or a priority changes. An open task no longer reads its timer out every second.
+- The tour only asks for keys the page can receive.
+- Error messages and Undo show beside an open task, not behind it, so you can read and click them.
+- In Tracking's Day ribbon, clicking a second entry shows that entry's description, not the first one's.
+- If Doem's server stops, it starts again by itself, and offers Restart if that keeps failing.
+- Other web pages on this Mac can no longer add or trash tasks through Doem.
+- Editing a session's minutes can't cover other tracked time or end in the future, and editing its note no longer changes its length.
+- A break chosen after time away is no longer refused for overlapping the timer it stopped.
+- Mark as break records a rest category other than Sleep, such as Personal, unless Sleep is the only one.
+- Turning Spans multiple days on or off says what happened, not that the task moved.
+- Dragging any day of a multi-day task on the calendar moves it by as far as you dragged.
+- Undo works after a task is made to span several days.
+- Cmd Z runs Undo from an empty text field, so it works right after adding a task that offers Undo.
+- Old time entries that you deleted no longer come back at the next start.
+- A database with a part that can't be read is no longer copied over the good backups.
+- Changing the project of a finished task keeps it finished.
+- Reminders for a new day are set while Doem stays open.
+- Time tracked on a task in the trash keeps its name and project.
+- An estimate and other number settings save when you press Return or leave the field, so clearing and retyping works.
+- Quick add leaves "in 30m" in the title instead of reading it as 30 months.
+- Record time and filling a gap refuse time in the future.
+- Moving a multi-day task's start past its finish moves the finish too.
+- The menu bar lists high priority tasks first.
+
+### Known issues
+- An export can't be imported yet.
+- A new install makes its first backup the second time you open Doem, or the next day.
+- The capture window has no Undo.
+- Task rows show the full estimate, while totals use what is left.
+- Events marked as free in Calendar still take time.
+- Tasks added before this version count as estimated.
+- The Mac menu still only lists Wrap Up the Day.
+- Today's own Day view doesn't show calendar meetings (the calendar's Day view does).
+- "next tuesday" keeps the word next in the title and picks the coming Tuesday.
+- Tracking compares this week so far with the whole of last week.
+- In a small window, a running timer can push the last sidebar links out of view until you scroll.
+- Tasks you finish without tracking time don't use up the day's hours.
+- Deleting a project can't be undone.
+- Reopening a repeating task removes its unstarted next one, including any subtasks you added to that next one.
+- Un-archiving a project whose name was reused leaves two active projects with the same name.
+- Text typed in the last half second before Doem quits can be lost.
+- A quick-add line that fails to save comes back over what you typed since.
+- When Doem answers slowly, a timer you stop right after starting can come back in the sidebar. The saved time is right; stop it again or reload to clear it.
+- A tracking category can't be un-archived.
+- Mark as break while an activity is being timed files the time under Personal, but it keeps the activity's name.
+- On Today, after T and Undo on Up next, the next key does nothing until you press J.
+- If a description is still saving when you start a timer, the old text can show until the next refresh.
+- A session edited to end later in the current minute can overlap a timer started straight after, by less than a minute.
+- Cmd Z in an empty quick-add field within six seconds of adding a task undoes the add, even if you typed and deleted other text since.
+- A meeting that crosses midnight doesn't show on the next day.
+- Double-clicking Switch can add a time entry of almost no length.
+- Very large numbers can fail with "Something went wrong".
+- An activity's typical minutes can't be cleared once set.
+
 ## [1.1.0] - 2026-11-17
 
 ### Added

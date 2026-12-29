@@ -14,6 +14,7 @@ import DesktopBridge from "./DesktopBridge";
 import CommandPalette from "./CommandPalette";
 import KeyboardShortcuts from "./KeyboardShortcuts";
 import Tour from "./Tour";
+import Welcome from "./Welcome";
 import WhatsNew from "./WhatsNew";
 import { readStoredKey } from "@/lib/storage-key";
 import { useDensity } from "./useDensity";
@@ -81,23 +82,29 @@ export default function AppChrome({ children }: { children: React.ReactNode }) {
           className={`flex min-w-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface shadow-sm ring-1 ring-line m-2 ${collapsed ? "" : "ml-0"}`}
         >
           <TopBar sidebarCollapsed={collapsed} onExpandSidebar={() => setCollapsed(false)} />
-          <div className="relative min-h-0 flex-1">
-            {children}
-            <div className="pointer-events-none absolute inset-x-0 bottom-6 z-40 flex flex-col items-center gap-2 px-4">
-              <ErrorToast />
-              <UndoBar />
-            </div>
-          </div>
+          <div className="relative min-h-0 flex-1">{children}</div>
         </main>
       </div>
       {/* Mounted once, above every surface: any list, board, or calendar can
           open the same task panel without routing away. */}
       <TaskPanel />
+      {/* Errors and Undo. Outside the window, whose backdrop-filter makes a layer
+          nothing inside can rise out of. Fixed where the main panel is: the
+          window's 1px border, then the sidebar (w-66) or the panel's margin.
+          With a side panel (max-w-md wide) open it takes the space to the left
+          and rises over the scrim. Otherwise z-40, under the tour (z-45). */}
+      <div
+        className={`pointer-events-none fixed bottom-[calc(var(--spacing)*8+1px)] right-[calc(var(--spacing)*2+1px)] z-40 flex flex-col items-center gap-2 px-4 [body:has([data-side-panel])_&]:left-0 [body:has([data-side-panel])_&]:right-(--container-md) [body:has([data-side-panel])_&]:z-50 ${collapsed ? "left-[calc(var(--spacing)*2+1px)]" : "left-[calc(var(--spacing)*66+1px)]"}`}
+      >
+        <ErrorToast />
+        <UndoBar />
+      </div>
       <TimerConflict />
       <Reminders />
       <DesktopBridge />
       <CommandPalette />
       <KeyboardShortcuts />
+      <Welcome />
       <WhatsNew />
       <Tour />
     </TasksProvider>

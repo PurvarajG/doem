@@ -12,7 +12,7 @@ import { isTypingTarget } from "@/lib/shortcuts";
 import { TOUR, TOUR_START_EVENT, placeCard, type Rect, type TourGoal } from "@/lib/tour";
 
 /** `committed` holds ids, so a swap on a full day still counts as committing a new task. */
-type Metrics = { tasks: number; committed: string[]; timer: string | null };
+type Metrics = { tasks: number; undated: string[]; dated: string[]; committed: string[]; timer: string | null };
 
 /** What the frame loop last saw for a step: the lit element's box, and the card's size. */
 type Seen = {
@@ -31,6 +31,7 @@ const DEFAULT_CARD = { width: 320, height: 220 };
 
 function reached(goal: TourGoal, base: Metrics, now: Metrics): boolean {
   if (goal === "taskAdded") return now.tasks > base.tasks;
+  if (goal === "dated") return base.undated.some((id) => now.dated.includes(id));
   if (goal === "committed") return now.committed.some((id) => !base.committed.includes(id));
   return now.timer !== base.timer;
 }
@@ -74,6 +75,8 @@ export default function Tour() {
     const today = toISODate(new Date());
     return {
       tasks: tasks.length,
+      undated: tasks.filter((t) => !t.scheduled).map((t) => t.id),
+      dated: tasks.filter((t) => t.scheduled).map((t) => t.id),
       committed: tasks.filter((t) => t.committedOn === today).map((t) => t.id),
       timer: running?.taskId ?? null,
     };
@@ -153,6 +156,9 @@ export default function Tour() {
   const status = current?.status ?? "wait";
   const achieved = !!(run && step?.goal && reached(step.goal, run.base, metrics));
 
+  // Giving the last Inbox task a day takes the anchor away; that is a finished step, not an empty page.
+  const missing = status === "none" && !achieved ? step?.missing : undefined;
+
   // A finished "Try it" moves on after a beat, so the result is seen first.
   useEffect(() => {
     if (!achieved || !run) return;
@@ -160,9 +166,11 @@ export default function Tour() {
     return () => clearTimeout(t);
   }, [achieved, run, go]);
 
-  // Keyboard: Next takes focus unless the step wants you typing on the page.
+  // Keyboard: Next takes focus unless the step wants you typing on the page. Left
+  // in a text field, a step's task keys would be typed instead.
   useEffect(() => {
-    if (status !== "wait" && !step?.interactive) nextRef.current?.focus({ preventScroll: true });
+    const typing = step?.interactive && (!step.goal || step.goal === "taskAdded");
+    if (status === "none" || (status === "found" && !typing)) nextRef.current?.focus({ preventScroll: true });
   }, [status, step]);
 
   useEffect(() => {
@@ -258,7 +266,10 @@ export default function Tour() {
               ))}
             </ul>
           )}
-          {step.tryIt && (
+          {missing && (
+            <p className="rounded-row bg-sunk px-3 py-2 text-meta text-ink-2">{missing}</p>
+          )}
+          {step.tryIt && !missing && (
             <p
               role="status"
               className="flex items-start gap-2 rounded-row bg-accent-soft px-3 py-2 text-meta text-accent"

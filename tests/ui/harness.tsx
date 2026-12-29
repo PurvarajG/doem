@@ -2,9 +2,11 @@ import { render } from "@testing-library/react";
 import { vi } from "vitest";
 import { TasksProvider } from "@/lib/store-context";
 import { FOCUS_WORK_CATEGORY_ID } from "@/lib/types";
+import type { ExternalEvent } from "@/lib/icloud";
 import type {
   Activity,
   Category,
+  Folder,
   GeneralNote,
   Project,
   ProjectStage,
@@ -26,8 +28,14 @@ export type Workspace = {
   categories: Category[];
   activities: Activity[];
   trackingSettings: TrackingSettings;
+  /** Absent means the folders never load, as when that request fails. */
+  folders?: Folder[];
   /** Served by GET /api/segments?from=…; absent means nothing is running. */
   runningSegment?: Segment | null;
+  /** Time with no task. GET /api/segments serves these with the time entries, as one table does. */
+  segments?: Segment[];
+  /** Served by GET /api/external-events. */
+  calendarEvents?: ExternalEvent[];
 };
 
 export function makeCategory(overrides: Partial<Category> = {}): Category {
@@ -141,6 +149,7 @@ export function renderWorkspace(ui: React.ReactNode, workspace: Workspace = empt
     "/api/categories": workspace.categories,
     "/api/activities": workspace.activities,
     "/api/tracking-settings": workspace.trackingSettings,
+    ...(workspace.folders ? { "/api/folders": workspace.folders } : {}),
   };
 
   vi.stubGlobal(
@@ -175,8 +184,18 @@ export function renderWorkspace(ui: React.ReactNode, workspace: Workspace = empt
       }
 
       if (method === "GET" && url in initial) return Response.json(initial[url]);
+      if (method === "GET" && url.startsWith("/api/external-events?")) {
+        return Response.json({ events: workspace.calendarEvents ?? [], ok: true });
+      }
       if (method === "GET" && url.startsWith("/api/segments?")) {
-        return Response.json({ segments: [], running: workspace.runningSegment ?? null });
+        const range = new URL(url, "http://x").searchParams;
+        const from = range.get("from") ?? "";
+        const to = range.get("to") ?? "";
+        const rows = [...(workspace.segments ?? []), ...workspace.timeEntries];
+        return Response.json({
+          segments: rows.filter((s) => s.startedAt < to && (!s.endedAt || s.endedAt > from)),
+          running: workspace.runningSegment ?? null,
+        });
       }
       // Default: echo the patch back merged over the matching task.
       const id = url.split("/api/tasks/")[1]?.split("/")[0];

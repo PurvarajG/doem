@@ -9,6 +9,6 @@ export async function GET() {
 export async function PUT(request: Request) {
   return handle(async () => {
     const b = v.body(await json(request));
-    return store.saveNote(v.str(b.body, "Note", 100_000));
+    return store.saveNote(v.text(b.body, "The notepad", v.NOTES_MAX));
   });
 }

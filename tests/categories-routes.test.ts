@@ -7,6 +7,8 @@ import { DELETE as deleteCategory, PATCH as patchCategory } from "../app/api/cat
 import { POST as reorderCategories } from "../app/api/categories/reorder/route";
 import { GET as listCategories, POST as addCategory } from "../app/api/categories/route";
 import { GET as getSettings, PATCH as patchSettings } from "../app/api/tracking-settings/route";
+import { backfill } from "../lib/migrate";
+import { FOCUS_WORK_CATEGORY_ID } from "../lib/types";
 import { freshDb, type TestDb } from "./helpers/db";
 
 let db: TestDb;
@@ -137,4 +139,24 @@ test("activities can be reordered within a category", async () => {
     reordered.map((a: { id: string }) => a.id),
     reversed,
   );
+});
+
+test("Focus Work can't be deleted, because every task timer needs it", async () => {
+  const res = await deleteCategory(
+    req(`/api/categories/${FOCUS_WORK_CATEGORY_ID}`, { method: "DELETE" }),
+    idCtx(FOCUS_WORK_CATEGORY_ID),
+  );
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, "Task timers use this category. Rename it or archive it instead");
+});
+
+test("a database that already lost Focus Work gets it back on the next start", async () => {
+  await db.query(`delete from categories where id = $1`, [FOCUS_WORK_CATEGORY_ID]);
+  const t = await db.store.addTask({ title: "Timed", scheduled: null, minutes: 30, priority: 0 });
+  await assert.rejects(() => db.store.startTimer(t.id));
+
+  await db.withTransaction(backfill);
+
+  await db.store.startTimer(t.id);
+  assert.equal((await db.store.stopTimer())?.categoryId, FOCUS_WORK_CATEGORY_ID);
 });

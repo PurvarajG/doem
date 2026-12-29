@@ -52,6 +52,26 @@ describe("ErrorToast", () => {
     await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
   });
 
+  test("Dismiss does not take the focus out of a field", async () => {
+    const { mock } = renderWorkspace(
+      <>
+        <input aria-label="Name" />
+        <Surface />
+      </>,
+      emptyWorkspace({ tasks: [task] }),
+    );
+    mock.failNext(`/api/tasks/${task.id}`, 400, "A task needs a title");
+
+    await userEvent.click(screen.getByRole("button", { name: "Trigger save" }));
+    await screen.findByRole("status");
+    const field = screen.getByRole("textbox", { name: "Name" });
+    await userEvent.click(field);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+    expect(field).toHaveFocus();
+  });
+
   test("is not fixed-positioned, so the feedback stack can place it", async () => {
     const { mock } = renderWorkspace(<Surface />, emptyWorkspace({ tasks: [task] }));
     mock.failNext(`/api/tasks/${task.id}`, 400, "A task needs a title");

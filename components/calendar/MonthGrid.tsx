@@ -104,7 +104,7 @@ export default function MonthGrid({
                   <div
                     key={task.id}
                     draggable
-                    onDragStart={(e) => startDrag(e, task.id)}
+                    onDragStart={(e) => startDrag(e, task.id, day.iso)}
                     onDragEnd={endDrag}
                     className={dragTaskId === task.id ? "opacity-40" : ""}
                   >

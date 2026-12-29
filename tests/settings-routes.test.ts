@@ -48,6 +48,14 @@ test("nudgeMinutes can be cleared with null", async () => {
   assert.equal((await res.json()).nudgeMinutes, null);
 });
 
+test("planMinutes takes 60 to 960, or null", async () => {
+  for (const planMinutes of [60, 480, 960, null]) {
+    const res = await patch({ planMinutes });
+    assert.equal(res.status, 200, String(planMinutes));
+    assert.equal((await res.json()).planMinutes, planMinutes);
+  }
+});
+
 test("invalid values are 400", async () => {
   for (const bad of [
     { todayCap: 2 },
@@ -60,6 +68,10 @@ test("invalid values are 400", async () => {
     { weeklyResetDay: 7 },
     { claudeAwareness: "yes" },
     { dateOrder: "ymd" },
+    { planMinutes: 59 },
+    { planMinutes: 961 },
+    { planMinutes: 90.5 },
+    { planMinutes: "480" },
   ]) {
     assert.equal((await patch(bad)).status, 400, JSON.stringify(bad));
   }

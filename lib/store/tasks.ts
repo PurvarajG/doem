@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction } from "../db";
 import type { Tx } from "../db";
-import { addDays, daysBetween, nextOccurrence, toISODate } from "../parse";
+import { addDays, daysBetween, nextRepeat, toISODate } from "../parse";
 import type { Subtask, Task, TaskInput } from "../types";
 import {
   db,
@@ -82,10 +82,13 @@ function resolveComplex(
 ): { finishDate: string | undefined; dueTime: string | undefined } {
   if (!isComplex) return { finishDate: undefined, dueTime };
   if (!scheduled) {
-    throw new TaskInvariantError("A complex task needs a scheduled date");
+    throw new TaskInvariantError("A task over several days needs a start date.");
   }
-  if (!finishDate || finishDate < scheduled) {
-    throw new TaskInvariantError("finishDate must be on or after scheduled for a complex task");
+  if (!finishDate) {
+    throw new TaskInvariantError("A task over several days needs a finish date.");
+  }
+  if (finishDate < scheduled) {
+    throw new TaskInvariantError("The finish date can't be before the start date.");
   }
   return { finishDate, dueTime: undefined };
 }
@@ -106,13 +109,13 @@ async function insertTask(tx: Tx, input: TaskInput, recursFrom?: string): Promis
     `insert into tasks
        (id, title, notes, project_id, stage_id, tags, scheduled, due_time, minutes,
         priority, status, recurrence, sort_order, board_order, is_complex, finish_date,
-        committed_on, start_on, expires_on, stage_entered_at, recurs_from)
+        committed_on, start_on, expires_on, stage_entered_at, recurs_from, no_estimate)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,
        coalesce((select max(sort_order) + 1 from tasks), 0),
        coalesce((select max(board_order) + 1 from tasks
                    where stage_id = $5 and status <> 'trashed'), 0),
        $12, $13, $14, $15, $16,
-       case when $5::uuid is null then null else now() end, $17)
+       case when $5::uuid is null then null else now() end, $17, $18)
      returning *`,
     [
       randomUUID(),
@@ -132,6 +135,7 @@ async function insertTask(tx: Tx, input: TaskInput, recursFrom?: string): Promis
       input.startOn ?? null,
       input.expiresOn ?? null,
       recursFrom ?? null,
+      input.noEstimate ?? false,
     ],
   );
   return (await hydrate(tx, rows))[0];
@@ -174,7 +178,7 @@ export async function rescheduleTasks(ids: string[], day: string | null): Promis
       }
       const rows = await tx.query<TaskRow>(
         `update tasks
-            set scheduled = $2, finish_date = $3,
+            set scheduled = $2, finish_date = $3, touched_at = now(),
                 committed_on = case when committed_on = $2::date then committed_on else null end
           where id = $1
           returning *`,
@@ -219,7 +223,7 @@ export async function commitTask(id: string, day: string): Promise<Task | null> 
       );
     }
     const rows = await tx.query<TaskRow>(
-      `update tasks set committed_on = $2 where id = $1 returning *`,
+      `update tasks set committed_on = $2, touched_at = now() where id = $1 returning *`,
       [id, day],
     );
     return (await hydrate(tx, rows))[0];
@@ -235,15 +239,16 @@ export async function uncommitTask(id: string): Promise<Task | null> {
   return (await hydrate(db, rows))[0];
 }
 
-/** Trashes open tasks whose expiry day has arrived; returns them for the review's undo list. */
+/** Trashes open tasks whose expiry day is over, stopping their timers; returns them for the review's undo list. */
 export async function expireDueTasks(todayISO: string): Promise<Task[]> {
   return withTransaction(async (tx) => {
     const rows = await tx.query<TaskRow>(
       `update tasks set status = 'trashed', deleted_at = now()
-        where status = 'open' and expires_on is not null and expires_on <= $1
+        where status = 'open' and expires_on is not null and expires_on < $1
         returning *`,
       [todayISO],
     );
+    for (const { id } of rows) await stopTimerOn(tx, id);
     return hydrate(tx, rows);
   });
 }
@@ -257,6 +262,15 @@ export async function updateTask(id: string, patch: Partial<TaskInput>): Promise
   return withTransaction(async (tx) => {
     const current = await getTask(id, tx);
     if (!current) return null;
+
+    // A start moved past the finish takes the finish with it, keeping the length.
+    const { scheduled: start, finishDate: finish } = current;
+    if (
+      current.isComplex && patch.isComplex !== false && patch.finishDate === undefined &&
+      patch.scheduled && start && finish && patch.scheduled > finish
+    ) {
+      patch = { ...patch, finishDate: addDays(finish, daysBetween(start, patch.scheduled)) };
+    }
 
     const sets: string[] = [];
     const vals: unknown[] = [];
@@ -279,19 +293,24 @@ export async function updateTask(id: string, patch: Partial<TaskInput>): Promise
         patch.expiresOn !== undefined ? patch.expiresOn : current.expiresOn,
       );
     }
-    if (patch.minutes !== undefined) col("minutes", patch.minutes);
+    if (patch.minutes !== undefined) {
+      col("minutes", patch.minutes);
+      col("no_estimate", false);
+    }
     if (patch.priority !== undefined) col("priority", patch.priority);
     if (patch.recurrence !== undefined)
       col("recurrence", patch.recurrence ? JSON.stringify(patch.recurrence) : null);
 
     // The complex-task range and the due-time it displaces are kept
     // consistent as one unit, same pattern as the project/stage block below.
+    let storedFinish = current.finishDate;
     if (patch.isComplex !== undefined || patch.finishDate !== undefined || patch.dueTime !== undefined) {
       const isComplex = patch.isComplex !== undefined ? patch.isComplex : current.isComplex;
       const scheduled = patch.scheduled !== undefined ? patch.scheduled : current.scheduled;
       const finishDate = patch.finishDate !== undefined ? patch.finishDate : current.finishDate;
       const dueTime = patch.dueTime !== undefined ? patch.dueTime || undefined : current.dueTime;
       const resolved = resolveComplex(isComplex, scheduled, finishDate, dueTime);
+      storedFinish = resolved.finishDate;
 
       if (patch.isComplex !== undefined) col("is_complex", isComplex);
       if (resolved.finishDate !== current.finishDate) col("finish_date", resolved.finishDate ?? null);
@@ -299,6 +318,14 @@ export async function updateTask(id: string, patch: Partial<TaskInput>): Promise
     } else if (patch.scheduled !== undefined && current.isComplex) {
       // Re-check the range invariant when only the start day moves.
       resolveComplex(true, patch.scheduled, current.finishDate, current.dueTime);
+    }
+
+    // A new date ends a commitment to a day the task no longer covers.
+    const { committedOn } = current;
+    const newDate = patch.scheduled !== undefined && patch.scheduled !== current.scheduled;
+    if (newDate && committedOn && patch.committedOn === undefined) {
+      const from = patch.scheduled;
+      if (!from || committedOn < from || committedOn > (storedFinish ?? from)) col("committed_on", null);
     }
 
     let completing = false;
@@ -311,11 +338,13 @@ export async function updateTask(id: string, patch: Partial<TaskInput>): Promise
       const projectId = patch.projectId !== undefined ? patch.projectId || undefined : current.projectId;
       // Changing project discards the old column: the new project's first open
       // column is the default unless the caller named one explicitly.
-      const stageId = await resolveStage(
-        tx,
-        projectId,
-        projectChanged && !patch.stageId ? undefined : patch.stageId || undefined,
-      );
+      // A done task stays done unless the caller names a column: it moves to
+      // the new project's done column.
+      const keepDone = current.status === "done" && projectChanged && !patch.stageId;
+      const stageId =
+        keepDone && projectId
+          ? ((await doneStageOf(tx, projectId))?.id ?? null)
+          : await resolveStage(tx, projectId, projectChanged && !patch.stageId ? undefined : patch.stageId || undefined);
       col("project_id", projectId ?? null);
       col("stage_id", stageId);
       if (stageId !== (current.stageId ?? null)) {
@@ -340,7 +369,7 @@ export async function updateTask(id: string, patch: Partial<TaskInput>): Promise
       const doneStage = projectId ? await doneStageOf(tx, projectId) : null;
       if (stageId && doneStage && stageId === doneStage.id) {
         completing = current.status === "open";
-      } else if (current.status === "done") {
+      } else if (current.status === "done" && !keepDone) {
         col("status", "open");
         sets.push(`completed_at = null`);
         reopening = true;
@@ -348,8 +377,8 @@ export async function updateTask(id: string, patch: Partial<TaskInput>): Promise
       leftStageId = current.stageId && current.stageId !== stageId ? current.stageId : null;
     }
 
-    if (sets.length === 0) return current;
-
+    // Even with nothing to change: an empty patch is Keep in the weekly reset.
+    sets.push(`touched_at = now()`);
     vals.push(id);
     const rows = await tx.query<TaskRow>(
       `update tasks set ${sets.join(", ")} where id = $${i} returning *`,
@@ -427,7 +456,7 @@ export async function moveTaskToStage(
 /**
  * The one "task became done" path: the checkbox, a drop into Done, a patch that
  * lands in Done, and removing a lane into Done all end here. Sets status and
- * completed_at, moves a project task to the end of its done lane (or to `index`
+ * completed_at, stops the timer if it is on this task, moves a project task to the end of its done lane (or to `index`
  * for a drag), renumbers the lane it left, and creates the next occurrence of a
  * recurring task exactly once. A done task is left alone and spawns nothing; a
  * trashed task cannot be completed (null).
@@ -440,6 +469,7 @@ export async function finishTask(
   const task = await getTask(id, tx);
   if (!task || task.status === "trashed") return null;
   if (task.status === "done") return { task, next: null };
+  await stopTimerOn(tx, id);
 
   const doneStage = task.projectId ? await doneStageOf(tx, task.projectId) : null;
   const target = opts.stageId ?? doneStage?.id ?? null;
@@ -473,7 +503,18 @@ export async function finishTask(
         opts.avoidStageId && task.projectId
           ? await firstOpenStageOf(tx, task.projectId, opts.avoidStageId)
           : null;
-      next = await insertTask(
+      const repeat = nextRepeat(task.scheduled ?? today, task.recurrence, today);
+      // The span and "Hide until" keep their distance from the date. "Expires"
+      // stays behind: one missed copy would end the repeat.
+      const span =
+        task.isComplex && task.scheduled && task.finishDate
+          ? daysBetween(task.scheduled, task.finishDate)
+          : null;
+      const hideLead =
+        task.startOn && task.scheduled && task.startOn <= task.scheduled
+          ? daysBetween(task.startOn, task.scheduled)
+          : null;
+      const copy = await insertTask(
         tx,
         {
           title: task.title,
@@ -481,14 +522,25 @@ export async function finishTask(
           projectId: task.projectId,
           stageId: avoid?.id,
           tags: task.tags,
-          scheduled: nextOccurrence(task.scheduled ?? today, task.recurrence, today),
+          scheduled: repeat.scheduled,
           dueTime: task.dueTime,
           minutes: task.minutes,
+          noEstimate: task.noEstimate,
           priority: task.priority,
-          recurrence: task.recurrence,
+          recurrence: repeat.recurrence,
+          isComplex: span !== null,
+          finishDate: span === null ? undefined : addDays(repeat.scheduled, span),
+          startOn: hideLead === null ? undefined : addDays(repeat.scheduled, -hideLead),
         },
         id,
       );
+      for (const [order, subtask] of task.subtasks.entries()) {
+        await tx.query(
+          `insert into subtasks (id, task_id, title, sort_order) values ($1,$2,$3,$4)`,
+          [randomUUID(), copy.id, subtask.title, order],
+        );
+      }
+      next = await getTask(copy.id, tx);
     }
   }
 
@@ -548,6 +600,7 @@ export async function trashTask(id: string): Promise<boolean> {
       [id],
     );
     if (rows.length === 0) return false;
+    await stopTimerOn(tx, id);
     if (rows[0].stage_id) await renumberStage(tx, rows[0].stage_id);
     return true;
   });
@@ -589,9 +642,34 @@ export async function restoreTask(id: string): Promise<Task | null> {
   });
 }
 
+/**
+ * Removes a task for good but keeps the time tracked on it: past days must not
+ * shrink. The entries lose their task and take its title as their description,
+ * which is how an entry without a task is named.
+ */
 export async function deleteTaskForever(id: string): Promise<boolean> {
-  const rows = await db.query<{ id: string }>(`delete from tasks where id = $1 returning id`, [id]);
-  return rows.length > 0;
+  return withTransaction(async (tx) => {
+    await stopTimerOn(tx, id);
+    await tx.query(
+      `update segments s
+          set task_id = null, updated_at = now(),
+              note = case when coalesce(s.note, '') = '' then t.title else t.title || ': ' || s.note end
+         from tasks t
+        where t.id = $1 and s.task_id = t.id`,
+      [id],
+    );
+    const rows = await tx.query<{ id: string }>(`delete from tasks where id = $1 returning id`, [id]);
+    return rows.length > 0;
+  });
+}
+
+/** Ends the running timer if it is on this task. */
+async function stopTimerOn(tx: Tx, taskId: string): Promise<void> {
+  await tx.query(
+    `update segments set ended_at = now(), running_lock = null, updated_at = now()
+      where task_id = $1 and ended_at is null`,
+    [taskId],
+  );
 }
 
 export async function reorderTasks(orderedIds: string[]): Promise<void> {
@@ -604,6 +682,11 @@ export async function reorderTasks(orderedIds: string[]): Promise<void> {
 
 // ── Subtasks ───────────────────────────────────────────────────────────────
 
+/** Work on a subtask is work on its task. */
+async function touchTask(id: string): Promise<void> {
+  await db.query(`update tasks set touched_at = now() where id = $1`, [id]);
+}
+
 export async function addSubtask(taskId: string, title: string): Promise<Subtask> {
   const rows = await db.query<SubtaskRow>(
     `insert into subtasks (id, task_id, title, sort_order)
@@ -611,6 +694,7 @@ export async function addSubtask(taskId: string, title: string): Promise<Subtask
      returning *`,
     [randomUUID(), taskId, title],
   );
+  await touchTask(taskId);
   return rowToSubtask(rows[0]);
 }
 
@@ -635,13 +719,17 @@ export async function updateSubtask(
     `update subtasks set ${sets.join(", ")} where id = $${i} returning *`,
     vals,
   );
-  return rows.length ? rowToSubtask(rows[0]) : null;
+  if (rows.length === 0) return null;
+  await touchTask(rows[0].task_id);
+  return rowToSubtask(rows[0]);
 }
 
 export async function deleteSubtask(id: string): Promise<boolean> {
-  const rows = await db.query<{ id: string }>(
-    `delete from subtasks where id = $1 returning id`,
+  const rows = await db.query<{ task_id: string }>(
+    `delete from subtasks where id = $1 returning task_id`,
     [id],
   );
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+  await touchTask(rows[0].task_id);
+  return true;
 }

@@ -1,7 +1,9 @@
 "use client";
 
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import { useTasks } from "@/lib/store-context";
+import { useShowsReset } from "@/lib/useWeeklyReset";
 import { NAV } from "./Sidebar";
 import NotificationsButton from "./NotificationsButton";
 import ThemeToggle from "./ThemeToggle";
@@ -32,6 +34,11 @@ function useCrumbs(): string[] {
   return [];
 }
 
+/** /wrap is the weekly reset on some days, which only its address and the saved reset can tell. */
+function WrapCrumb() {
+  return useShowsReset() ? "Weekly reset" : "Wrap up";
+}
+
 export default function TopBar({
   sidebarCollapsed,
   onExpandSidebar,
@@ -40,6 +47,7 @@ export default function TopBar({
   onExpandSidebar: () => void;
 }) {
   const crumbs = useCrumbs();
+  const pathname = usePathname();
 
   return (
     <header
@@ -69,7 +77,13 @@ export default function TopBar({
               {i > 0 && <Icon name="chev" size={14} />}
               {last ? (
                 <span aria-current="page" className="truncate font-medium text-ink">
-                  {crumb}
+                  {pathname === "/wrap" ? (
+                    <Suspense fallback={crumb}>
+                      <WrapCrumb />
+                    </Suspense>
+                  ) : (
+                    crumb
+                  )}
                 </span>
               ) : (
                 <span>{crumb}</span>

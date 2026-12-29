@@ -43,6 +43,15 @@ describe("FreeThisWeek", () => {
     expect(container.textContent).not.toMatch(/Free(?! this week)/);
   });
 
+  test("a long task name gives way to the length of the window", () => {
+    state.slots = [{ date: "2026-11-12", start: "16:15", end: "18:00", minutes: 105, fits: caterers }];
+    renderWorkspace(<FreeThisWeek todayISO="2026-11-12" inbox={[caterers]} />);
+    expect(screen.getByText(/fits Shortlist caterers/)).toHaveClass("min-w-0", "truncate");
+    const minutes = screen.getByText("1h 45m");
+    expect(minutes).toHaveClass("shrink-0");
+    expect(minutes.parentElement!.parentElement).toHaveClass("grid-cols-[44px_minmax(0,1fr)]");
+  });
+
   test("provisional shows one quiet line", () => {
     state.provisional = true;
     renderWorkspace(<FreeThisWeek todayISO="2026-11-12" inbox={[]} />);

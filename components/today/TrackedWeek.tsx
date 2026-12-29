@@ -3,24 +3,28 @@
 import Card, { CardHeader } from "@/components/ui/Card";
 import Caption from "@/components/ui/Caption";
 import Icon from "@/components/ui/Icon";
-import { fmt, fmtDate } from "@/lib/format";
-import { useTasks } from "@/lib/store-context";
-import { plannedByDay, trackedByDay, weekDays } from "@/lib/today";
+import { fmt, fmtDate, fmtHours } from "@/lib/format";
+import { weekDays } from "@/lib/today";
 
 const TICK_MINUTES = 30;
 const MAX_TICKS = 16;
 const LETTERS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 
-export default function TrackedWeek({ todayISO }: { todayISO: string }) {
-  const { tasks, timeEntries } = useTasks();
-
+export default function TrackedWeek({
+  todayISO,
+  plannedToday,
+  tracked: series,
+}: {
+  todayISO: string;
+  plannedToday: number;
+  /** Minutes for each day of this week, Monday first. */
+  tracked: number[];
+}) {
   const days = weekDays(todayISO);
-  const series = trackedByDay(timeEntries, days[6], 7);
   const total = series.reduce((sum, m) => sum + m, 0);
 
   const todayIndex = days.indexOf(todayISO);
   const trackedToday = todayIndex >= 0 ? series[todayIndex] ?? 0 : 0;
-  const plannedToday = plannedByDay(tasks, todayISO, 1)[0] ?? 0;
 
   return (
     <Card aria-labelledby="tracked-week-title">
@@ -28,7 +32,7 @@ export default function TrackedWeek({ todayISO }: { todayISO: string }) {
         titleId="tracked-week-title"
         icon={<Icon name="chart" size={16} />}
         title="Tracked this week"
-        right={<span className="font-mono text-ink">{fmt(total)}</span>}
+        right={<span className="font-mono text-ink">{fmtHours(total)}</span>}
       />
       <div className="px-4 pt-2 pb-4">
         <div className="relative rounded-tile bg-sunk px-3 py-2 mb-3">

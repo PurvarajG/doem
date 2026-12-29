@@ -7,9 +7,8 @@ import {
   calmLine,
   doneOn,
   estimateMisses,
-  focusedMinutes,
   goneQuiet,
-  isResetDay,
+  lastResetDay,
   lastTouched,
   tomorrowTasks,
   weekNumbers,
@@ -23,6 +22,8 @@ function at(dayISO: string, h = 12, m = 0): string {
   const [y, mo, d] = dayISO.split("-").map(Number);
   return new Date(y, mo - 1, d, h, m).toISOString();
 }
+
+const NOW = new Date(at(TODAY, 18));
 
 let seq = 0;
 function mk(over: Partial<Task> = {}): Task {
@@ -68,32 +69,22 @@ describe("doneOn", () => {
   });
 });
 
-describe("focusedMinutes", () => {
-  it("sums stopped entries started that day", () => {
-    const es = [ent("a", TODAY, 25), ent("a", TODAY, 15), ent("a", addDays(TODAY, -1), 60)];
-    assert.equal(focusedMinutes(es, TODAY), 40);
-  });
-  it("counts the running entry only when it started that day", () => {
-    const now = new Date(at(TODAY, 12, 30));
-    const runToday = ent("a", TODAY, undefined, 12);
-    assert.equal(focusedMinutes([], TODAY, runToday, now), 30);
-    const runYesterday = ent("a", addDays(TODAY, -1), undefined, 12);
-    assert.equal(focusedMinutes([], TODAY, runYesterday, now), 0);
-    assert.equal(focusedMinutes([], TODAY, runToday), 0);
-  });
-});
-
 describe("calmLine", () => {
   it("covers all five forms", () => {
-    assert.equal(calmLine(6, 220), "6 done, 3h 40m focused.");
-    assert.equal(calmLine(1, 45), "1 done, 45m focused.");
+    assert.equal(calmLine(6, 220), "6 done, 3h 40m tracked.");
+    assert.equal(calmLine(1, 45), "1 done, 45m tracked.");
     assert.equal(calmLine(3, 0), "3 done.");
-    assert.equal(calmLine(0, 45), "45m focused, nothing marked done.");
+    assert.equal(calmLine(0, 45), "45m tracked, nothing marked done.");
     assert.equal(calmLine(0, 0), "Nothing marked done today.");
   });
 });
 
 describe("estimateMisses", () => {
+  it("skips tasks nobody estimated", () => {
+    const t = mk({ minutes: 30, noEstimate: true, status: "done", completedAt: at(TODAY, 10) });
+    assert.deepEqual(estimateMisses([t], [ent(t.id, TODAY, 90)], TODAY, NOW), []);
+  });
+
   it("sorts by absolute size, keeps under-estimates, drops zero, limits to 3", () => {
     const a = mk({ minutes: 30, status: "done", completedAt: at(TODAY) });
     const b = mk({ minutes: 120, status: "done", completedAt: at(TODAY) });
@@ -107,23 +98,29 @@ describe("estimateMisses", () => {
       ent(d.id, TODAY, 100), // +40
       ent(e.id, TODAY, 35), // +5
     ];
-    const r = estimateMisses([a, b, c, d, e], es, TODAY);
+    const r = estimateMisses([a, b, c, d, e], es, TODAY, NOW);
     assert.deepEqual(r.map((m) => m.over), [-60, 40, 10]);
     assert.equal(r[0].planned, 120);
     assert.equal(r[0].actual, 60);
-    assert.equal(estimateMisses([a, b, c, d, e], es, TODAY, 5).length, 4);
+    assert.equal(estimateMisses([a, b, c, d, e], es, TODAY, NOW, 5).length, 4);
   });
-  it("uses all of a task's stopped entries and includes undone tasks tracked today", () => {
+  it("leaves out an unfinished task until it runs over", () => {
+    const t = mk({ minutes: 30 });
+    assert.deepEqual(estimateMisses([t], [ent(t.id, TODAY, 5)], TODAY, NOW), []);
+    const running = { ...ent(t.id, TODAY, undefined, 17) }; // 60m by NOW
+    assert.deepEqual(estimateMisses([t], [running], TODAY, NOW).map((m) => m.over), [30]);
+  });
+  it("uses all of a task's time and includes undone tasks tracked today", () => {
     const t = mk({ minutes: 30 });
     const es = [ent(t.id, TODAY, 20), ent(t.id, addDays(TODAY, -2), 30)];
-    const r = estimateMisses([t], es, TODAY);
+    const r = estimateMisses([t], es, TODAY, NOW);
     assert.equal(r[0].actual, 50);
     assert.equal(r[0].over, 20);
   });
   it("skips tasks with no estimate or no tracked time", () => {
     const noEst = mk({ minutes: 0, status: "done", completedAt: at(TODAY) });
     const noTime = mk({ status: "done", completedAt: at(TODAY) });
-    assert.deepEqual(estimateMisses([noEst, noTime], [ent(noEst.id, TODAY, 20)], TODAY), []);
+    assert.deepEqual(estimateMisses([noEst, noTime], [ent(noEst.id, TODAY, 20)], TODAY, NOW), []);
   });
 });
 
@@ -163,12 +160,13 @@ describe("tomorrowTasks", () => {
   });
 });
 
-describe("isResetDay", () => {
-  it("matches the weekday, 0 Sunday to 6 Saturday", () => {
-    assert.equal(isResetDay("2026-11-15", 0), true); // Sunday
-    assert.equal(isResetDay("2026-11-15", 6), false);
-    assert.equal(isResetDay("2026-11-14", 6), true); // Saturday
-    assert.equal(isResetDay("2026-11-14", 0), false);
+describe("lastResetDay", () => {
+  it("is the day this week's reset began, for the six days after it too", () => {
+    assert.equal(lastResetDay("2026-11-15", 0), "2026-11-15"); // Sunday
+    assert.equal(lastResetDay("2026-11-16", 0), "2026-11-15");
+    assert.equal(lastResetDay("2026-11-21", 0), "2026-11-15"); // Saturday
+    assert.equal(lastResetDay("2026-11-22", 0), "2026-11-22");
+    assert.equal(lastResetDay("2026-11-15", 1), "2026-11-09"); // Sunday, reset on Monday
   });
 });
 
@@ -183,6 +181,11 @@ describe("lastTouched", () => {
     assert.equal(lastTouched(t, [e, ent("other", TODAY, 5)]), addDays(TODAY, -5));
     const done = mk({ createdAt: at(addDays(TODAY, -30)), completedAt: at(addDays(TODAY, -2)) });
     assert.equal(lastTouched(done, []), addDays(TODAY, -2));
+  });
+  it("counts the day the task was last edited, moved or kept", () => {
+    const t = mk({ createdAt: at(addDays(TODAY, -30)), touchedAt: at(addDays(TODAY, -1)) });
+    assert.equal(lastTouched(t, []), addDays(TODAY, -1));
+    assert.deepEqual(goneQuiet([t], [], TODAY), []);
   });
 });
 
@@ -204,20 +207,32 @@ describe("goneQuiet", () => {
   });
 });
 
+describe("goneQuiet and planned tasks", () => {
+  it("leaves out a task that has a day still to come", () => {
+    const old = { createdAt: at(addDays(TODAY, -40)) };
+    const planned = mk({ ...old, scheduled: addDays(TODAY, 3) });
+    const past = mk({ ...old, scheduled: addDays(TODAY, -20) });
+    assert.deepEqual(goneQuiet([planned, past], [], TODAY).map((t) => t.id), [past.id]);
+  });
+});
+
 describe("weekNumbers", () => {
   it("counts the 7 day window and averages accuracy", () => {
     const a = mk({ minutes: 60, status: "done", completedAt: at(addDays(TODAY, -6)) });
     const b = mk({ minutes: 30, status: "done", completedAt: at(TODAY) });
     const outside = mk({ status: "done", completedAt: at(addDays(TODAY, -7)) });
+    const started = mk({ minutes: 60 });
     const es = [
       ent(a.id, addDays(TODAY, -6), 30), // 50%
       ent(b.id, TODAY, 30), // 100%
       ent(outside.id, addDays(TODAY, -7), 99),
+      ent(started.id, TODAY, 5), // unfinished, not scored
     ];
-    const r = weekNumbers([a, b, outside], es, TODAY);
-    assert.deepEqual(r, { done: 2, focusedMinutes: 60, accuracy: 75 });
+    const running = { startedAt: at(TODAY, 17, 30) };
+    const r = weekNumbers([a, b, outside, started], es, [...es, running], TODAY, NOW);
+    assert.deepEqual(r, { done: 2, trackedMinutes: 95, accuracy: 75 });
   });
   it("has null accuracy with no data", () => {
-    assert.deepEqual(weekNumbers([], [], TODAY), { done: 0, focusedMinutes: 0, accuracy: null });
+    assert.deepEqual(weekNumbers([], [], [], TODAY, NOW), { done: 0, trackedMinutes: 0, accuracy: null });
   });
 });

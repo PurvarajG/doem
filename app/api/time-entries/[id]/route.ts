@@ -12,7 +12,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
     return store.updateTimeEntry(v.uuid(id, "id"), {
       ...(b.startedAt !== undefined ? { startedAt: v.isoTimestamp(b.startedAt, "startedAt") } : {}),
       ...(b.minutes !== undefined ? { minutes: v.minutes(b.minutes, "minutes") } : {}),
-      ...(b.note !== undefined ? { note: v.str(b.note, "note", 500) } : {}),
+      ...(b.note !== undefined ? { note: v.text(b.note, "A description", 500) } : {}),
     });
   });
 }

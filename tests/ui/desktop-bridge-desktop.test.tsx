@@ -1,5 +1,6 @@
-import { act, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TasksProvider } from "@/lib/store-context";
 import DesktopBridge from "@/components/DesktopBridge";
 import { addDays, toISODate } from "@/lib/parse";
 import type { DoemCommand } from "@/lib/desktop-bridge";
@@ -78,21 +79,47 @@ describe("DesktopBridge desktop commands", () => {
     await waitFor(() => expect(doem.setBadge).toHaveBeenLastCalledWith(0));
   });
 
-  it("pushes desktop settings, defaults first and again when they change", async () => {
+  it("waits for saved settings before sending desktop settings", async () => {
     const base = emptyWorkspace();
-    await setup(emptyWorkspace({ trackingSettings: { ...base.trackingSettings, nudgeMinutes: 20 } }));
-    expect(doem.setDesktopSettings).toHaveBeenCalledWith({
-      captureShortcut: "Control+Alt+Space",
-      nudgeMinutes: null,
-      claudeAwareness: true,
+    await setup(emptyWorkspace({ trackingSettings: { ...base.trackingSettings, claudeAwareness: false, captureShortcut: "Alt+Shift+X", nudgeMinutes: 20 } }));
+    await waitFor(() => expect(doem.setDesktopSettings).toHaveBeenCalled());
+    expect(doem.setDesktopSettings.mock.calls).toEqual([[{
+      captureShortcut: "Alt+Shift+X", nudgeMinutes: 20, claudeAwareness: false,
+    }]]);
+  });
+
+  it.each(["off", "new", "error", "reject", "invalid"])("sends no settings until a valid %s response", async (mode) => {
+    let resolve!: (response: Response) => void;
+    let reject!: (error: Error) => void;
+    const held = new Promise<Response>((res, rej) => { resolve = res; reject = rej; });
+    const ws = emptyWorkspace();
+    const values: Record<string, unknown> = {
+      "/api/tasks": ws.tasks, "/api/projects": ws.projects, "/api/stages": ws.stages,
+      "/api/note": ws.note, "/api/quick-todos": ws.quickTodos,
+      "/api/time-entries": { entries: [], running: null }, "/api/categories": ws.categories,
+      "/api/activities": ws.activities,
+    };
+    vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/tracking-settings"
+      ? held : Promise.resolve(Response.json(values[url] ?? (url.startsWith("/api/segments?") ? { running: null } : [])))));
+    const view = render(<TasksProvider><DesktopBridge /></TasksProvider>);
+    expect(doem.setDesktopSettings.mock.calls).toEqual([]);
+    vi.useFakeTimers();
+    await act(async () => { vi.advanceTimersByTime(120_000); });
+    vi.useRealTimers();
+    expect(doem.setDesktopSettings.mock.calls).toEqual([]);
+    await act(async () => {
+      if (mode === "reject") reject(new Error("network"));
+      else if (mode === "error") resolve(Response.json({ claudeAwareness: true }, { status: 500 }));
+      else if (mode === "invalid") resolve(Response.json({ claudeAwareness: "yes" }));
+      else resolve(Response.json({ ...ws.trackingSettings, claudeAwareness: mode === "new", captureShortcut: "Alt+Shift+X", nudgeMinutes: 20 }));
+      await held.catch(() => {});
     });
-    await waitFor(() =>
-      expect(doem.setDesktopSettings).toHaveBeenLastCalledWith({
-        captureShortcut: "Control+Alt+Space",
-        nudgeMinutes: 20,
-        claudeAwareness: true,
-      }),
-    );
+    if (mode === "off" || mode === "new") {
+      await waitFor(() => expect(doem.setDesktopSettings.mock.calls).toEqual([[{
+        captureShortcut: "Alt+Shift+X", nudgeMinutes: 20, claudeAwareness: mode === "new",
+      }]]));
+    } else expect(doem.setDesktopSettings.mock.calls).toEqual([]);
+    view.unmount();
   });
 
   it("pushes claudeAwareness false when settings say so", async () => {
@@ -187,6 +214,82 @@ describe("DesktopBridge desktop commands", () => {
       const seg = mock.calls.find((c) => c.url === "/api/segments")!;
       expect(seg.body).toMatchObject({ categoryId: REST_ID, startedAt: awayFrom, endedAt: awayTo });
       expect(mock.calls.some((c) => c.method === "PATCH")).toBe(true);
+    });
+
+    const rest = makeCategory({ id: REST_ID, name: "Rest", kind: "rest", sortOrder: 1 });
+    async function takeBreak(ranFor: number) {
+      const startedAt = new Date(new Date(awayFrom).getTime() - ranFor).toISOString();
+      const short = entry({ startedAt });
+      const view = await setup(
+        emptyWorkspace({ running: short, timeEntries: [short], categories: [...emptyWorkspace().categories, rest] }),
+      );
+      await waitFor(() => expect(doem.setTimerStatus).toHaveBeenLastCalledWith(expect.objectContaining({})));
+      view.mock.respondNext("/api/time-entries/stop", { ...short, endedAt: awayTo, minutes: 30 }, "POST");
+      view.mock.respondNext("/api/segments", { id: "seg", categoryId: REST_ID, startedAt: awayFrom, endedAt: awayTo }, "POST");
+      view.mock.respondNext("/api/time-entries", entry({ id: "88888888-8888-4888-8888-888888888888" }), "POST");
+      act(() => send({ type: "away", choice: "break", awayFrom, awayTo }));
+      await waitFor(() =>
+        expect(view.mock.calls).toContainEqual({ url: "/api/time-entries", method: "POST", body: { taskId: ID_A } }),
+      );
+      return { calls: view.mock.calls, short };
+    }
+
+    it("break never rounds the trimmed entry past the break's start", async () => {
+      const { calls } = await takeBreak(10 * 60_000 + 40_000);
+      expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ minutes: 10 });
+    });
+
+    it("break ends an entry under a minute exactly where the break starts", async () => {
+      const { calls, short } = await takeBreak(40_000);
+      const patch = calls.find((c) => c.method === "PATCH")!;
+      expect(patch).toMatchObject({ url: `/api/segments/${short.id}`, body: { endedAt: awayFrom } });
+      expect(calls.some((c) => c.url === "/api/segments" && c.method === "POST")).toBe(true);
+    });
+
+    it("break drops an entry that had not begun when the user left", async () => {
+      const { calls, short } = await takeBreak(-60_000);
+      expect(calls.some((c) => c.method === "DELETE" && c.url === `/api/segments/${short.id}`)
+        || calls.some((c) => c.method === "DELETE" && c.url === `/api/time-entries/${short.id}`)).toBe(true);
+      expect(calls.some((c) => c.url === "/api/segments" && c.method === "POST")).toBe(true);
+    });
+
+    const sleepId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const personal = makeCategory({ id: REST_ID, name: "Personal", kind: "rest", sortOrder: 2 });
+    const sleepNamed = (name: string) => makeCategory({ id: sleepId, name, kind: "rest", sortOrder: 1 });
+    const napPreset = {
+      id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      categoryId: sleepId,
+      name: "Nap",
+      isPreset: true,
+      pinned: false,
+      sortOrder: 1,
+      archived: false,
+      createdAt: awayFrom,
+    };
+    it.each([
+      ["Sleep comes first", [sleepNamed("Sleep"), personal], [], REST_ID],
+      ["Sleep was renamed but keeps its Nap preset", [sleepNamed("Night"), personal], [napPreset], REST_ID],
+      ["Sleep is the only rest category left", [sleepNamed("Sleep"), { ...personal, archived: true }], [], sleepId],
+    ])("a break when %s goes to the right category, from a task and from an activity", async (_n, categories, activities, expected) => {
+      for (const taskId of [ID_A, undefined]) {
+        const live = { id: running.id, taskId, categoryId: "work", startedAt: running.startedAt, source: "timer" as const, createdAt: awayFrom, updatedAt: awayFrom };
+        const after = { ...live, id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", startedAt: awayFrom };
+        const workspace = taskId
+          ? emptyWorkspace({ running, timeEntries: [running], categories, activities })
+          : emptyWorkspace({ runningSegment: live, categories, activities });
+        const view = await setup(workspace);
+        await waitFor(() => expect(doem.setTimerStatus).toHaveBeenLastCalledWith(expect.objectContaining({})));
+        await new Promise((r) => setTimeout(r, 50));
+        if (taskId) view.mock.respondNext("/api/time-entries/stop", { ...running, endedAt: awayTo, minutes: 60 }, "POST");
+        else view.mock.respondNext(`/api/segments/${live.id}/split`, { before: { ...live, endedAt: awayFrom }, after }, "POST");
+        if (taskId) view.mock.respondNext("/api/time-entries", entry(), "POST");
+        else view.mock.respondNext("/api/segments", after, "POST");
+        act(() => send({ type: "away", choice: "break", awayFrom, awayTo }));
+        await waitFor(() =>
+          expect(view.mock.calls.map((c) => (c.body as { categoryId?: string } | undefined)?.categoryId)).toContain(expected),
+        );
+        view.unmount();
+      }
     });
   });
 });

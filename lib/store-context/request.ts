@@ -1,6 +1,9 @@
 /** The server's error shape, so a 409 can name the task that's already running. */
 export type ApiError = { error: string; runningTaskId?: string };
 
+/** The server is on this Mac, so no answer means it stopped, not that you are offline. */
+export const NO_ANSWER = "Doem isn't responding. Try again in a moment.";
+
 export class RequestFailed extends Error {
   constructor(
     readonly status: number,
@@ -24,7 +27,7 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
       headers: init?.body ? { "Content-Type": "application/json", ...init?.headers } : init?.headers,
     });
   } catch {
-    throw new RequestFailed(0, "You appear to be offline");
+    throw new RequestFailed(0, NO_ANSWER);
   }
 
   if (!res.ok) {

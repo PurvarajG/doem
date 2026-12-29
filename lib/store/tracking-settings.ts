@@ -80,6 +80,11 @@ export async function updateTrackingSettings(
     sets.push(`date_order = $${i++}`);
     vals.push(patch.dateOrder);
   }
+  // null is meaningful here too: not asked yet.
+  if (patch.planMinutes !== undefined) {
+    sets.push(`plan_minutes = $${i++}`);
+    vals.push(patch.planMinutes);
+  }
   if (sets.length === 0) return getTrackingSettings();
 
   const rows = await db.query<TrackingSettingsRow>(

@@ -14,8 +14,11 @@ import { freeThisWeek } from "./inbox-data";
  * sum of the shown windows.
  */
 export default function FreeThisWeek({ todayISO, inbox }: { todayISO: string; inbox: Task[] }) {
-  const { tasks, settings } = useTasks();
-  const { slots, totalMinutes, provisional } = freeThisWeek(tasks, inbox, todayISO, new Date(), settings);
+  const { tasks, timeEntries, calendarEvents, settings } = useTasks();
+  const { slots, totalMinutes, provisional } = freeThisWeek(tasks, inbox, todayISO, new Date(), settings, {
+    entries: timeEntries,
+    events: calendarEvents,
+  });
 
   return (
     <Card>
@@ -33,7 +36,7 @@ export default function FreeThisWeek({ todayISO, inbox }: { todayISO: string; in
           slots.map((slot) => (
             <div
               key={slot.date}
-              className="grid grid-cols-[44px_1fr] items-center gap-3 text-meta"
+              className="grid grid-cols-[44px_minmax(0,1fr)] items-center gap-3 text-meta"
             >
               <span className="font-mono text-ink-3">{fmtWeekday(slot.date, "short")}</span>
               <div className="flex items-center justify-between gap-2 rounded-tab px-3 py-2 text-secondary text-ink-3 inset-ring inset-ring-line-2">

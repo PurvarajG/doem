@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { act } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -7,6 +7,7 @@ import TimerStrip from "@/components/TimerStrip";
 import TimerConflict from "@/components/TimerConflict";
 import TaskTime from "@/components/TaskTime";
 import { emptyWorkspace, makeCategory, makeTask, renderWorkspace } from "./harness";
+import { toISODate } from "@/lib/parse";
 import type { Segment, TimeEntry } from "@/lib/types";
 
 const push = vi.fn();
@@ -343,6 +344,132 @@ describe("task time totals", () => {
       const call = mock.calls.find((c) => c.url === "/api/time-entries");
       expect((call?.body as { minutes: number })?.minutes).toBe(45);
     });
+  });
+
+  const set = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const openForm = async () =>
+    userEvent.click(await screen.findByRole("button", { name: "Record time" }));
+  const record = () => screen.getByRole("button", { name: "Record" });
+  const sent = (calls: { url: string; method: string }[]) =>
+    calls.filter((c) => c.url === "/api/time-entries" && c.method === "POST");
+
+  test("the start asked for is the one that is sent", async () => {
+    const { mock } = renderWorkspace(<TaskTime task={taskA} />, emptyWorkspace({ tasks: [taskA] }));
+
+    await openForm();
+    set("Date", "2026-03-01");
+    set("Start", "10:15");
+    set("Minutes", "45");
+    await userEvent.click(record());
+
+    await waitFor(() => expect(screen.queryByLabelText("Start")).not.toBeInTheDocument());
+    expect(sent(mock.calls)).toEqual([
+      {
+        url: "/api/time-entries",
+        method: "POST",
+        body: { taskId: taskA.id, startedAt: new Date(2026, 2, 1, 10, 15).toISOString(), minutes: 45 },
+      },
+    ]);
+  });
+
+  test("the suggested start avoids tracked time until another is typed", async () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const at = (h: number) => {
+      const d = new Date(yesterday);
+      d.setHours(h, 0, 0, 0);
+      return d.toISOString();
+    };
+    // One on the task, one an activity that only the recent segments hold.
+    const onTask = entry(taskA.id, { startedAt: at(16), endedAt: at(17), minutes: 60 });
+    const activity = {
+      ...entry(taskA.id, { id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }),
+      taskId: undefined,
+      startedAt: at(15),
+      endedAt: at(16),
+      source: "manual",
+    } as Segment;
+    renderWorkspace(
+      <TaskTime task={taskA} />,
+      emptyWorkspace({ tasks: [taskA], timeEntries: [onTask], segments: [activity] }),
+    );
+
+    await openForm();
+    set("Date", toISODate(yesterday));
+    await waitFor(() => expect(screen.getByLabelText("Start")).toHaveValue("14:30"));
+    set("Minutes", "60");
+    expect(screen.getByLabelText("Start")).toHaveValue("14:00");
+
+    set("Start", "10:15");
+    set("Minutes", "45");
+    expect(screen.getByLabelText("Start")).toHaveValue("10:15");
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await openForm();
+    expect(screen.getByLabelText("Date")).toHaveValue(toISODate(yesterday));
+    expect(screen.getByLabelText("Minutes")).toHaveValue(45);
+    expect(screen.getByLabelText("Start")).toHaveValue("14:15");
+  });
+
+  test("a refused time keeps the form as it was", async () => {
+    const { mock } = renderWorkspace(<TaskTime task={taskA} />, emptyWorkspace({ tasks: [taskA] }));
+
+    await openForm();
+    set("Date", "2026-03-01");
+    set("Start", "09:30");
+    set("Minutes", "45");
+    mock.failNext(
+      "/api/time-entries",
+      400,
+      "Something is already tracked from 09:00 to 11:00. Pick a time that doesn't overlap it.",
+    );
+    await userEvent.click(record());
+
+    await waitFor(() => expect(record()).toBeEnabled());
+    expect(screen.getByLabelText("Date")).toHaveValue("2026-03-01");
+    expect(screen.getByLabelText("Start")).toHaveValue("09:30");
+    expect(screen.getByLabelText("Minutes")).toHaveValue(45);
+
+    // A second press tries again.
+    await userEvent.click(record());
+    await waitFor(() => expect(screen.queryByLabelText("Start")).not.toBeInTheDocument());
+    expect(sent(mock.calls)).toHaveLength(2);
+  });
+
+  test("Record is off without a date", async () => {
+    renderWorkspace(<TaskTime task={taskA} />, emptyWorkspace({ tasks: [taskA] }));
+
+    await openForm();
+    set("Date", "");
+    expect(screen.getByLabelText("Start")).toHaveValue("");
+    expect(record()).toBeDisabled();
+
+    set("Date", "2026-03-01");
+    expect(record()).toBeEnabled();
+    set("Start", "");
+    expect(record()).toBeDisabled();
+    set("Start", "10:15");
+    set("Minutes", "0");
+    expect(record()).toBeDisabled();
+    // A date field takes a longer year than a Date can be read from.
+    set("Minutes", "30");
+    set("Date", "12026-03-01");
+    expect(screen.getByLabelText("Date")).toHaveValue("12026-03-01");
+    expect(record()).toBeDisabled();
+  });
+
+  test("a double press records once", async () => {
+    const { mock } = renderWorkspace(<TaskTime task={taskA} />, emptyWorkspace({ tasks: [taskA] }));
+
+    await openForm();
+    // No pause between the two: the save from the first is still under way.
+    const button = record();
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(screen.queryByLabelText("Start")).not.toBeInTheDocument());
+    expect(sent(mock.calls)).toHaveLength(1);
   });
 });
 

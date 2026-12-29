@@ -1,15 +1,17 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
+import DescriptionInput from "@/components/DescriptionInput";
 import Button from "@/components/ui/Button";
 import Card, { CardHeader } from "@/components/ui/Card";
 import Icon from "@/components/ui/Icon";
-import Input from "@/components/ui/Input";
 import Menu from "@/components/ui/Menu";
 import { fmt, fmtClock, fmtDate } from "@/lib/format";
+import { useKeptTexts } from "@/lib/keptText";
 import { addDays, toISODate } from "@/lib/parse";
 import { useTasks } from "@/lib/store-context";
 import type { Segment } from "@/lib/types";
+import { closeWhenSaved, useSaveGate } from "@/lib/useSaveGate";
 import CategoryDot from "../CategoryDot";
 import CategoryPicker from "../CategoryPicker";
 import { segmentSubject } from "../segment-label";
@@ -40,13 +42,33 @@ export default function RecordsModule({ now, dayISO, todayISO }: { now: Date; da
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [newestFirst, setNewestFirst] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const gate = useSaveGate();
+  const editor = useRef<HTMLDivElement>(null);
+  /** For further editors with a refused description: Done on the one opened does not wait for them. */
+  const others = useSaveGate();
+  const kept = useKeptTexts();
+
+  // A refused description brings its editor with it, which then counts as the one opened.
+  const waiting = segments.find((s) => kept.has(`record:${s.id}`));
+  if (waiting && !segments.some((s) => s.id === editingId)) setEditingId(waiting.id);
+
+  /** Closes or moves the editor, unless its description did not save. */
+  function edit(id: string | null) {
+    closeWhenSaved(gate, editor.current, () => setEditingId(id));
+  }
 
   const rows = useMemo(() => {
-    const filtered = filterCategory === "all" ? segments : segments.filter((s) => s.categoryId === filterCategory);
+    // A row with an editor stays, or its text would go with it.
+    const filtered =
+      filterCategory === "all"
+        ? segments
+        : segments.filter(
+            (s) => s.categoryId === filterCategory || s.id === editingId || kept.has(`record:${s.id}`),
+          );
     return [...filtered].sort((a, b) =>
       newestFirst ? b.startedAt.localeCompare(a.startedAt) : a.startedAt.localeCompare(b.startedAt),
     );
-  }, [segments, filterCategory, newestFirst]);
+  }, [segments, filterCategory, newestFirst, editingId, kept]);
 
   const dayLabel = dayISO === todayISO ? "Today" : fmtDate(dayISO, todayISO);
 
@@ -111,7 +133,8 @@ export default function RecordsModule({ now, dayISO, todayISO }: { now: Date; da
                         60_000,
                     ),
                   );
-                  const editing = editingId === segment.id;
+                  const opened = editingId === segment.id;
+                  const editing = opened || kept.has(`record:${segment.id}`);
                   return (
                     <Fragment key={segment.id}>
                       <tr className="group">
@@ -159,13 +182,13 @@ export default function RecordsModule({ now, dayISO, todayISO }: { now: Date; da
                             label={<Icon name="more" size={16} />}
                             minWidth={140}
                             items={[
-                              { id: "edit", label: "Edit", onSelect: () => setEditingId(editing ? null : segment.id) },
+                              { id: "edit", label: "Edit", onSelect: () => edit(opened ? null : segment.id) },
                               {
                                 id: "delete",
                                 label: "Delete",
                                 danger: true,
                                 onSelect: () => {
-                                  if (editing) setEditingId(null);
+                                  if (opened) setEditingId(null);
                                   deleteSegment(segment.id);
                                 },
                               },
@@ -176,17 +199,15 @@ export default function RecordsModule({ now, dayISO, todayISO }: { now: Date; da
                       {editing && (
                         <tr>
                           <td colSpan={6} className="border-b border-line px-3 py-3">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Input
+                            <div ref={opened ? editor : undefined} className="flex flex-wrap items-center gap-2">
+                              <DescriptionInput
+                                field={`record:${segment.id}`}
                                 wrapperClassName="min-w-48 flex-1 basis-full"
-                                defaultValue={segment.note ?? ""}
+                                value={segment.note ?? ""}
+                                onSave={(note) => patchSegment(segment.id, { note })}
+                                gate={opened ? gate : others}
                                 placeholder="What did you do?"
                                 aria-label={`What did you do, ${startedLabel(segment.startedAt, todayISO)}`}
-                                onBlur={(e) => {
-                                  if (e.target.value !== (segment.note ?? "")) {
-                                    patchSegment(segment.id, { note: e.target.value });
-                                  }
-                                }}
                               />
                               <CategoryPicker
                                 categories={categories}
@@ -203,7 +224,8 @@ export default function RecordsModule({ now, dayISO, todayISO }: { now: Date; da
                                   patchSegment(segment.id, { taskId, activityId: taskId ? "" : undefined })
                                 }
                               />
-                              <Button variant="chip" onClick={() => setEditingId(null)}>
+                              {/* Elsewhere, leaving the field saves and a good save closes it. */}
+                              <Button variant="chip" onClick={() => opened && edit(null)}>
                                 Done
                               </Button>
                             </div>

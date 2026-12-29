@@ -68,14 +68,14 @@ export default function TrackingKpis({
       />
       <Kpi
         label="Plan accuracy"
-        value={nowrap(accuracy === null ? "No estimates" : `${accuracy}%`)}
+        value={nowrap(accuracy === null ? "None yet" : `${accuracy}%`)}
         visual={
           <Spark values={sparks.accuracy} label="Plan accuracy, last 12 days" />
         }
         foot={{
-          label: nowrap("Estimates ran over"),
+          label: nowrap(accuracy === null ? "Scored when a task is done" : "Estimates ran over"),
           value: nowrap(
-            overByAvg > 0 ? `by ${fmtHours(overByAvg)} avg` : "Within estimate",
+            accuracy === null ? "" : overByAvg > 0 ? `by ${fmtHours(overByAvg)} avg` : "Within estimate",
           ),
         }}
       />

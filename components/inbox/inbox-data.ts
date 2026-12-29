@@ -1,7 +1,9 @@
 import type { Task, TrackingSettings } from "@/lib/types";
 import { addDays, daysBetween, toISODate } from "@/lib/parse";
 import { isInbox } from "@/lib/today";
-import { dayPlan } from "@/lib/day-plan";
+import { leftOn, minutesByTask, type DayData } from "@/lib/day-numbers";
+import { dayPlan, hhmm, parseHM } from "@/lib/day-plan";
+import { weekRows } from "@/lib/week-capacity";
 
 export type InboxSort = "oldest" | "newest";
 export const SORT_LABEL: Record<InboxSort, string> = { oldest: "Oldest first", newest: "Newest first" };
@@ -67,6 +69,9 @@ export type InboxStats = {
   clearedByDay: number[];
 };
 
+/** The minutes someone estimated: none when the 30 is only the default. */
+const estimated = (t: Task) => (t.noEstimate ? 0 : t.minutes);
+
 export function inboxStats(tasks: Task[], todayISO: string): InboxStats {
   const inbox = tasks.filter((t) => isInbox(t, todayISO));
   const days = Array.from({ length: DAYS }, (_, i) => addDays(todayISO, i - (DAYS - 1)));
@@ -80,7 +85,7 @@ export function inboxStats(tasks: Task[], todayISO: string): InboxStats {
     const i = slot.get(createdDay(t));
     if (i !== undefined) {
       addedByDay[i] += 1;
-      minutesByDay[i] += t.minutes;
+      minutesByDay[i] += estimated(t);
     }
     if (t.status === "done" && t.completedAt) {
       const j = slot.get(toISODate(new Date(t.completedAt)));
@@ -103,8 +108,8 @@ export function inboxStats(tasks: Task[], todayISO: string): InboxStats {
     addedThisWeek: inbox.filter((t) => ageDays(t, todayISO) <= 6).length,
     oldestDays: oldest ? oldestAge : null,
     oldestSince: oldest ? createdDay(oldest) : null,
-    estimatedMinutes: inbox.reduce((n, t) => n + t.minutes, 0),
-    noEstimate: inbox.filter((t) => t.minutes === 0).length,
+    estimatedMinutes: inbox.reduce((n, t) => n + estimated(t), 0),
+    noEstimate: inbox.filter((t) => estimated(t) === 0).length,
     clearedThisWeek: clearedByDay.slice(DAYS - 7).reduce((n, v) => n + v, 0),
     clearedToday: clearedByDay[DAYS - 1],
     addedByDay,
@@ -124,37 +129,50 @@ export function inboxHeadline(stats: InboxStats): string {
 
 export type FreeSlot = { date: string; start: string; end: string; minutes: number; fits: Task | null };
 
-/** The longest dayPlan free window of each of the next 7 days (today included), first 3 days that have one; each gets the first unused inbox task that fits. */
+/** Shorter than this is not worth offering. */
+const MIN_SLOT = 15;
+
+/** The longest free window of each of the next 7 days (today included), never longer than the day's free time in Next 7 days; first 3 days that have one. Each gets the first unused inbox task that fits. */
 export function freeThisWeek(
   tasks: Task[],
   inbox: Task[],
   todayISO: string,
   now: Date,
   settings: TrackingSettings | null,
+  data: DayData = {},
 ): { slots: FreeSlot[]; totalMinutes: number; provisional: boolean } {
-  if (!settings || settings.wakingEndHour - settings.wakingStartHour <= 0) {
+  const rows = weekRows(tasks, todayISO, now, settings, data);
+  if (!settings || rows[0].provisional) {
     return { slots: [], totalMinutes: 0, provisional: true };
   }
+  const spent = minutesByTask(data.entries ?? [], now);
   const used = new Set<string>();
   const slots: FreeSlot[] = [];
-  for (let i = 0; i < 7 && slots.length < 3; i++) {
-    const date = addDays(todayISO, i);
+  for (const row of rows) {
+    if (slots.length === 3) break;
+    const { date } = row;
     let at = now;
-    if (i > 0) {
+    if (!row.isToday) {
       const [y, m, d] = date.split("-").map(Number);
       at = new Date(y, m - 1, d, settings.wakingStartHour, 0, 0, 0);
     }
-    const open = tasks.filter((t) => t.status !== "done" && t.scheduled === date);
-    const plan = dayPlan({ open, now: at, endHour: settings.wakingEndHour, runningTaskId: null });
-    let best: { start: string; end: string; minutes: number } | null = null;
+    const plan = dayPlan({
+      open: row.tasks,
+      now: at,
+      endHour: settings.wakingEndHour,
+      runningTaskId: null,
+      events: data.events,
+      minutesFor: (t) => leftOn(t, date, todayISO, spent),
+    });
+    let best: { start: string; minutes: number } | null = null;
     for (const b of plan.blocks) {
       if (b.kind === "free" && (!best || b.minutes > best.minutes)) best = b;
     }
-    if (!best) continue;
-    const win = best;
-    const fits = inbox.find((t) => t.minutes > 0 && t.minutes <= win.minutes && !used.has(t.id)) ?? null;
+    const minutes = Math.min(best?.minutes ?? 0, row.freeMinutes);
+    if (!best || minutes < MIN_SLOT) continue;
+    const fits = inbox.find((t) => t.minutes > 0 && t.minutes <= minutes && !used.has(t.id)) ?? null;
     if (fits) used.add(fits.id);
-    slots.push({ date, start: win.start, end: win.end, minutes: win.minutes, fits });
+    slots.push({ date, start: best.start, end: hhmm((parseHM(best.start) ?? 0) + minutes), minutes, fits });
   }
   return { slots, totalMinutes: slots.reduce((n, s) => n + s.minutes, 0), provisional: false };
 }

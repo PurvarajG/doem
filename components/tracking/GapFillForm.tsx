@@ -5,6 +5,7 @@ import { fmt, fmtClock } from "@/lib/format";
 import { gapHints, type GapHint } from "@/lib/gap-hints";
 import { useTasks } from "@/lib/store-context";
 import type { Gap } from "@/lib/types";
+import { DESCRIPTION_MAX, tooLong } from "@/lib/validate";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import Input from "@/components/ui/Input";
@@ -43,7 +44,7 @@ const hasSubject = (p: Part) => !!p.taskId || !!p.categoryId;
  * without a category or task stay as gaps. Shared by the gaps module and the ribbon.
  */
 export default function GapFillForm({ gap, dayISO, onFilled }: { gap: Gap; dayISO: string; onFilled: () => void }) {
-  const { categories, tasks, projects, settings, fillGap } = useTasks();
+  const { categories, tasks, projects, settings, fillGap, offerFillUndo, announce } = useTasks();
   const startMs = new Date(gap.startedAt).getTime();
   const endMs = new Date(gap.endedAt).getTime();
 
@@ -71,6 +72,9 @@ export default function GapFillForm({ gap, dayISO, onFilled }: { gap: Gap; dayIS
   }, [gap, settings, dayISO]);
 
   const edges = [startMs, ...cuts, endMs];
+  // Checked before sending: the parts save one by one, and a refusal half way would leave some saved.
+  const reasons = parts.map((p) => tooLong(p.description.trim(), "A description", DESCRIPTION_MAX));
+  const canSave = parts.some(hasSubject) && !reasons.some(Boolean);
 
   function addCut(t: number) {
     setCutError(null);
@@ -103,24 +107,33 @@ export default function GapFillForm({ gap, dayISO, onFilled }: { gap: Gap; dayIS
   }
 
   async function save() {
-    if (saving || !parts.some(hasSubject)) return;
+    if (saving || !canSave) return;
     setSaving(true);
+    const made = [];
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       if (!hasSubject(part)) continue;
-      const ok = await fillGap({
+      const segment = await fillGap({
         startedAt: new Date(edges[i]).toISOString(),
         endedAt: new Date(edges[i + 1]).toISOString(),
         ...(part.taskId ? { taskId: part.taskId } : { categoryId: part.categoryId }),
         note: part.description.trim() || undefined,
       });
       // Stop at the first failure and keep the form open; what saved stays saved.
-      if (!ok) {
+      if (!segment) {
+        offerFillUndo(made);
         setSaving(false);
         return;
       }
+      made.push(segment);
     }
+    offerFillUndo(made);
     setSaving(false);
+    announce(
+      parts.every(hasSubject)
+        ? `Gap filled, ${fmtClock(new Date(startMs))} to ${fmtClock(new Date(endMs))}.`
+        : "Part of the gap filled.",
+    );
     onFilled();
   }
 
@@ -195,8 +208,13 @@ export default function GapFillForm({ gap, dayISO, onFilled }: { gap: Gap; dayIS
                 value={part.description}
                 onChange={(e) => patchPart(i, { description: e.target.value })}
                 placeholder="What did you do?"
-                maxLength={500}
+                invalid={!!reasons[i]}
               />
+              {reasons[i] && (
+                <p role="alert" className="text-meta text-hi">
+                  {reasons[i]}
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 {part.taskId ? (
                   <TaskPicker
@@ -234,7 +252,7 @@ export default function GapFillForm({ gap, dayISO, onFilled }: { gap: Gap; dayIS
         <Button variant="ghost" size="sm" onClick={onFilled}>
           Cancel
         </Button>
-        <Button variant="primary" size="sm" disabled={!parts.some(hasSubject) || saving} onClick={() => void save()}>
+        <Button variant="primary" size="sm" disabled={!canSave || saving} onClick={() => void save()}>
           Save
         </Button>
       </div>

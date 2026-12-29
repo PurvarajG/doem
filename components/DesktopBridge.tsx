@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_ACTIVITIES } from "@/lib/types";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTasks } from "@/lib/store-context";
@@ -61,9 +62,25 @@ async function refreshTasks(setTasks: Workspace["setTasks"]) {
 }
 
 /**
- * Applies the away-from-desk choice (4.2) to whatever is being timed. The
- * time-entry PATCH route cannot set endedAt, so an entry is stopped now and
- * its minutes are corrected to the planned end.
+ * Where "Mark as break" goes: a rest category other than Sleep, or Sleep when
+ * it is the only one. Sleep has no fixed id, so it is known by its seeded name
+ * or, after a rename, by its preset Sleep and Nap activities.
+ */
+function breakCategory(ws: Workspace) {
+  const rest = ws.categories.filter((c) => c.kind === "rest" && !c.archived);
+  const presets = DEFAULT_ACTIVITIES.Sleep;
+  const awake = rest.find(
+    (c) =>
+      c.name.trim().toLowerCase() !== "sleep" &&
+      !ws.activities.some((a) => a.categoryId === c.id && a.isPreset && presets.includes(a.name)),
+  );
+  return awake ?? rest[0];
+}
+
+/**
+ * Applies the away-from-desk choice (4.2) to whatever is being timed. An entry
+ * is stopped now, then trimmed so it never ends after the planned end: by whole
+ * minutes, or through its segment when it ran for less than one.
  */
 async function applyAway(ws: Workspace, choice: "keep" | "break" | "discard", awayFrom: string, awayTo: string) {
   const entry = ws.running;
@@ -72,14 +89,18 @@ async function applyAway(ws: Workspace, choice: "keep" | "break" | "discard", aw
   if (!startedAt) return;
   const plan = planAway(choice, startedAt, awayFrom, awayTo);
   if (plan.kind === "none" || plan.kind === "keep") return;
-  const rest = ws.categories.find((c) => c.kind === "rest" && !c.archived);
+  const rest = breakCategory(ws);
 
   if (entry) {
     await ws.stopTimer();
-    const minutes = Math.max(1, Math.round((new Date(plan.endAt).getTime() - new Date(entry.startedAt).getTime()) / 60_000));
-    await ws.patchTimeEntry(entry.id, { minutes });
+    const ran = new Date(plan.endAt).getTime() - new Date(entry.startedAt).getTime();
+    if (ran >= 60_000) await ws.patchTimeEntry(entry.id, { minutes: Math.floor(ran / 60_000) });
+    else if (ran > 0) await ws.patchSegment(entry.id, { endedAt: plan.endAt });
+    else await ws.deleteTimeEntry(entry.id);
     if (plan.kind === "break") {
-      if (rest) await ws.addManualSegment({ categoryId: rest.id, startedAt: plan.restFrom, endedAt: plan.restTo });
+      // With the entry gone, its start may sit microseconds before the last one ended.
+      const restFrom = ran > 0 ? plan.restFrom : new Date(new Date(plan.restFrom).getTime() + 1).toISOString();
+      if (rest) await ws.addManualSegment({ categoryId: rest.id, startedAt: restFrom, endedAt: plan.restTo });
       await ws.startTimer(entry.taskId);
     }
     return;
@@ -140,10 +161,19 @@ export default function DesktopBridge() {
         el.contentEditable === "true"
       );
     }
+    /** An empty field has no typing to take back, so the key is free. */
+    function isEmptyTextField(el: EventTarget | Element | null) {
+      if (el instanceof HTMLTextAreaElement) return el.value === "";
+      if (el instanceof HTMLInputElement) return (el.type === "text" || el.type === "search") && el.value === "";
+      return false;
+    }
+    function keepsItsUndo(el: EventTarget | Element | null) {
+      return isTextField(el) && !isEmptyTextField(el);
+    }
     function onUndoKey(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== "z") return;
-      if (isTextField(event.target) || isTextField(document.activeElement)) return;
+      if (keepsItsUndo(event.target) || keepsItsUndo(document.activeElement)) return;
       const { undoOffer, undo } = undoRef.current;
       if (!undoOffer) return;
       event.preventDefault();
@@ -179,9 +209,9 @@ export default function DesktopBridge() {
           void refreshTasks(stateRef.current.setTasks);
           break;
         case "reminder-start": {
-          const { running, startTimer, switchTimer } = stateRef.current;
+          const { running, runningSegment, startTimer, switchTimer } = stateRef.current;
           if (running?.taskId === command.taskId) break;
-          if (running) void switchTimer(command.taskId);
+          if (running || runningSegment) void switchTimer(command.taskId);
           else void startTimer(command.taskId);
           break;
         }
@@ -240,8 +270,10 @@ export default function DesktopBridge() {
 
   // Main owns the capture shortcut and the nudge timer; it needs both values.
   useEffect(() => {
-    window.doem?.setDesktopSettings?.({ captureShortcut, nudgeMinutes, claudeAwareness });
-  }, [captureShortcut, nudgeMinutes, claudeAwareness]);
+    if (settings && typeof settings.claudeAwareness === "boolean") {
+      window.doem?.setDesktopSettings?.({ captureShortcut, nudgeMinutes, claudeAwareness });
+    }
+  }, [settings, captureShortcut, nudgeMinutes, claudeAwareness]);
 
   // Tells the Tray something started, stopped or switched. Main re-reads the
   // running segment itself and ticks the elapsed time, so this only needs to

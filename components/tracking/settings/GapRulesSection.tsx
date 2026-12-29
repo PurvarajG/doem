@@ -1,7 +1,7 @@
 "use client";
 
 import { useTasks } from "@/lib/store-context";
-import Input from "@/components/ui/Input";
+import CommitInput from "@/components/ui/CommitInput";
 import SettingRow, { SETTING_SELECT } from "@/components/settings/SettingRow";
 
 /** Day start hour, awake window, shortest gap: the boundaries every module's math reads. */
@@ -37,18 +37,15 @@ export default function GapRulesSection() {
         description="Shorter gaps are not shown."
         htmlFor="gap-min"
         control={
-          <Input
+          <CommitInput
             id="gap-min"
             type="number"
             min={1}
             variant="field"
             wrapperClassName="w-28 font-mono"
             trailing="min"
-            value={settings.minGapMinutes}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (n > 0) patchSettings({ minGapMinutes: n });
-            }}
+            value={String(settings.minGapMinutes)}
+            onCommit={(next) => patchSettings({ minGapMinutes: Number(next) })}
           />
         }
       />

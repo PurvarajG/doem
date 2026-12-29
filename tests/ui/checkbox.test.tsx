@@ -80,4 +80,25 @@ describe("Checkbox", () => {
     expect(screen.getByRole("checkbox")).toHaveClass("bg-ink", "inset-ring-0");
     expect(container.querySelector("svg")).toHaveClass("text-surface");
   });
+
+  test("the hit area is set in fixed pixels, so Compact does not shrink it", () => {
+    const { rerender } = render(<Checkbox checked={false} onCheckedChange={() => {}} label="Task" />);
+    expect(screen.getByRole("checkbox")).toHaveClass("size-4.5", "before:size-[28px]");
+    // Subtasks and week rows sit closer together.
+    rerender(<Checkbox size="sm" checked={false} onCheckedChange={() => {}} label="Task" />);
+    expect(screen.getByRole("checkbox")).toHaveClass("size-4", "before:size-[24px]");
+  });
+
+  test("the second click of a double-click is ignored", () => {
+    // The first click can remove the row, so the second may land on the next task's box.
+    const onCheckedChange = vi.fn();
+    render(<Checkbox checked={false} onCheckedChange={onCheckedChange} label="Next task" />);
+    const box = screen.getByRole("checkbox", { name: "Next task" });
+    fireEvent.click(box, { detail: 2 });
+    expect(onCheckedChange).not.toHaveBeenCalled();
+    fireEvent.click(box, { detail: 1 });
+    // Space and Enter report detail 0.
+    fireEvent.click(box, { detail: 0 });
+    expect(onCheckedChange).toHaveBeenCalledTimes(2);
+  });
 });

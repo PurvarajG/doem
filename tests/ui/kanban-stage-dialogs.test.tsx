@@ -15,17 +15,17 @@ const stages = makeStages(project.id);
 describe("AddStageDialog", () => {
   test("Add stays disabled until a name is typed", async () => {
     renderWorkspace(<AddStageDialog open onClose={() => {}} onAdd={() => {}} />);
-    const dialog = screen.getByRole("dialog", { name: "Add a lane" });
+    const dialog = screen.getByRole("dialog", { name: "Add a column" });
     expect(within(dialog).getByRole("button", { name: "Add" })).toBeDisabled();
-    await userEvent.type(within(dialog).getByLabelText("Lane name"), "  ");
+    await userEvent.type(within(dialog).getByLabelText("Column name"), "  ");
     expect(within(dialog).getByRole("button", { name: "Add" })).toBeDisabled();
-    await userEvent.type(within(dialog).getByLabelText("Lane name"), "QA");
+    await userEvent.type(within(dialog).getByLabelText("Column name"), "QA");
     expect(within(dialog).getByRole("button", { name: "Add" })).toBeEnabled();
   });
 
   test("autofocuses the name and never offers done", () => {
     renderWorkspace(<AddStageDialog open onClose={() => {}} onAdd={() => {}} />);
-    expect(screen.getByLabelText("Lane name")).toHaveFocus();
+    expect(screen.getByLabelText("Column name")).toHaveFocus();
     const kinds = within(screen.getByLabelText("Behaves as"))
       .getAllByRole("option")
       .map((o) => o.textContent);
@@ -37,7 +37,7 @@ describe("AddStageDialog", () => {
     const onClose = vi.fn();
     renderWorkspace(<AddStageDialog open onClose={onClose} onAdd={onAdd} />);
     await userEvent.selectOptions(screen.getByLabelText("Behaves as"), "blocked");
-    await userEvent.type(screen.getByLabelText("Lane name"), "  Review {Enter}");
+    await userEvent.type(screen.getByLabelText("Column name"), "  Review {Enter}");
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onAdd).toHaveBeenCalledWith("Review", "blocked");
   });
@@ -58,7 +58,7 @@ describe("RenameStageDialog", () => {
     const onClose = vi.fn();
     renderWorkspace(<RenameStageDialog stage={stages[0]} onClose={onClose} onRename={onRename} />);
     const dialog = screen.getByRole("dialog", { name: 'Rename "Backlog"' });
-    const input = within(dialog).getByLabelText("Lane name");
+    const input = within(dialog).getByLabelText("Column name");
     expect(input).toHaveValue("Backlog");
     await userEvent.clear(input);
     await userEvent.type(input, "  Icebox ");
@@ -72,8 +72,8 @@ describe("RenameStageDialog", () => {
     const onClose = vi.fn();
     renderWorkspace(<RenameStageDialog stage={stages[0]} onClose={onClose} onRename={onRename} />);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await userEvent.clear(screen.getByLabelText("Lane name"));
-    await userEvent.type(screen.getByLabelText("Lane name"), "   ");
+    await userEvent.clear(screen.getByLabelText("Column name"));
+    await userEvent.type(screen.getByLabelText("Column name"), "   ");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(onRename).not.toHaveBeenCalled();
   });
@@ -212,7 +212,7 @@ describe("RemoveStageDialog", () => {
       workspace,
     );
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("A board needs at least one lane.")).toBeInTheDocument();
+    expect(within(dialog).getByText("A board needs at least one column.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Remove column" })).toBeDisabled();
   });
 

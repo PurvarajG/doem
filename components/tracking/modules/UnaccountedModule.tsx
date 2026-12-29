@@ -20,7 +20,7 @@ function edgeLabel(gap: Gap, settings: TrackingSettings, dayISO: string): string
 
 /** Gaps today: what is missing from the day, and one tap to fill it. Renders the body only. */
 export default function GapsTodayModule({ dayISO }: { dayISO: string }) {
-  const { gaps, categories, activities, settings, fillGap } = useTasks();
+  const { gaps, categories, activities, settings, fillGap, offerFillUndo, announce } = useTasks();
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const { pinned } = presetChips(activities, categories);
@@ -52,9 +52,13 @@ export default function GapsTodayModule({ dayISO }: { dayISO: string }) {
                   key={activity.id}
                   color={category.color}
                   name={activity.name}
-                  onClick={() =>
-                    fillGap({ startedAt: gap.startedAt, endedAt: gap.endedAt, categoryId: category.id, activityId: activity.id })
-                  }
+                  onClick={async () => {
+                    const { startedAt, endedAt } = gap;
+                    const made = await fillGap({ startedAt, endedAt, categoryId: category.id, activityId: activity.id });
+                    if (!made) return;
+                    offerFillUndo([made]);
+                    announce(`Gap filled, ${fmtClock(new Date(startedAt))} to ${fmtClock(new Date(endedAt))}.`);
+                  }}
                 />
               ))}
               <Button

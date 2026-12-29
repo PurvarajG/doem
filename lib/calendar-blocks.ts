@@ -1,3 +1,5 @@
+import { fmtTime } from "./format";
+import type { ExternalEvent } from "./icloud";
 import { toISODate } from "./parse";
 import type { Task, TimeEntry } from "./types";
 
@@ -81,12 +83,13 @@ export function trackedBlocks(
     let endMin = Math.min(DAY_MIN, Math.round((Math.min(end, dayEnd) - dayStart) / 60_000));
     if (endMin < startMin + 1) endMin = startMin + 1;
     const task = byId.get(e.taskId);
+    const named = task ?? e.trashedTask;
     out.push({
       key: `t:${e.id}:${dayISO}`,
       kind: "tracked",
       taskId: e.taskId ?? null,
-      title: task?.title ?? "Untitled",
-      projectId: task?.projectId ?? null,
+      title: named?.title ?? "Untitled",
+      projectId: named?.projectId ?? null,
       startMin,
       endMin,
       running: !e.endedAt,
@@ -94,6 +97,53 @@ export function trackedBlocks(
     });
   }
   return out;
+}
+
+/** "9:00 to 10:00" in the chosen clock, by local time. */
+export function externalTime(event: ExternalEvent): string {
+  const hhmm = (iso: string) => {
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+  const from = fmtTime(hhmm(event.start));
+  return event.start === event.end ? from : `${from} to ${fmtTime(hhmm(event.end))}`;
+}
+
+/**
+ * Timed meetings as blocks, placed by local clock time and clipped at midnight.
+ * With `clipBefore`, one that began before that day starts at its midnight.
+ */
+export function meetingBlocks(
+  events: ExternalEvent[],
+  clipBefore?: string,
+): { blocks: CalendarBlock[]; byKey: Map<string, ExternalEvent> } {
+  // A UID can recur; use the complete record so reorderings retain identity.
+  // Identical records are indistinguishable and need an occurrence suffix.
+  const occurrences = new Map<string, number>();
+  const byKey = new Map<string, ExternalEvent>();
+  const localDate = (date: Date) => date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
+  const blocks = events.map((event): CalendarBlock => {
+    const identity = JSON.stringify([event.id, event.title, event.start, event.end, event.allDay]);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    const key = `e:${JSON.stringify([identity, occurrence])}`;
+    byKey.set(key, event);
+    let start = new Date(event.start);
+    if (clipBefore && start < dayStartOf(clipBefore)) start = dayStartOf(clipBefore);
+    const startMin = start.getHours() * 60 + start.getMinutes();
+    const end = new Date(event.end);
+    const endDate = localDate(end);
+    const startDate = localDate(start);
+    const endMin = end.getHours() * 60 + end.getMinutes();
+    const length = endDate > startDate ? DAY_MIN - startMin : endDate === startDate ? endMin - startMin : 0;
+    const minutes = Math.min(length > 0 ? length : DEFAULT_BLOCK_MINUTES, DAY_MIN - startMin);
+    return {
+      key, kind: "planned", taskId: null,
+      title: event.title, projectId: null, startMin, endMin: startMin + minutes,
+      running: false, done: false,
+    };
+  });
+  return { blocks, byKey };
 }
 
 /** Overlapping blocks share a cluster; each takes the lowest free lane. */

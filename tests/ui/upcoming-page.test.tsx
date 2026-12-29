@@ -52,6 +52,20 @@ describe("Next 7 days page", () => {
     expect(screen.queryByPlaceholderText(/add a task/i)).toBeNull();
   });
 
+  it("takes calendar events off the day they are on", async () => {
+    const [y, m, day] = tomorrow.split("-").map(Number);
+    const at = (h: number) => new Date(y, m - 1, day, h).toISOString();
+    renderWorkspace(
+      <UpcomingPage />,
+      emptyWorkspace({
+        tasks: [makeTask({ id: A, title: "Tomorrow thing", scheduled: tomorrow, minutes: 60 })],
+        calendarEvents: [{ id: "ev", title: "Offsite", start: at(9), end: at(12), allDay: false }],
+      }),
+    );
+    const row = await screen.findByRole("region", { name: new RegExp(`^${fmtWeekday(tomorrow)}`) });
+    await waitFor(() => expect(row).toHaveTextContent("1h of 5h4h free"));
+  });
+
   it("shows a carried task in the Carried over row", async () => {
     renderWorkspace(
       <UpcomingPage />,

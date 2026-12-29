@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import type { Project, ProjectStage, Task, TaskInput } from "../types";
-import { request, RequestFailed } from "./request";
+import { NO_ANSWER, request, RequestFailed } from "./request";
 
 type AddOptions = { projectId?: string; stageId?: string; scheduled?: string | null };
 
@@ -37,7 +37,8 @@ export type TasksApi = {
   toggleSubtask: (taskId: string, subtaskId: string, done: boolean) => Promise<void>;
   deleteSubtask: (taskId: string, subtaskId: string) => Promise<void>;
   addProject: (name: string, color?: string) => Promise<Project>;
-  updateProject: (id: string, patch: Partial<Project>) => Promise<void>;
+  /** False when the save failed and was rolled back. */
+  updateProject: (id: string, patch: Partial<Project>) => Promise<boolean>;
   deleteProject: (id: string) => Promise<void>;
 };
 
@@ -307,7 +308,7 @@ export function useTasksState(
             body: JSON.stringify({ day }),
           });
         } catch {
-          throw new RequestFailed(0, "You appear to be offline");
+          throw new RequestFailed(0, NO_ANSWER);
         }
         if (res.status === 409) {
           const body = (await res.json().catch(() => null)) as { committed?: Task[] } | null;
@@ -393,7 +394,7 @@ export function useTasksState(
         });
         setTasks((prev) =>
           prev.map((t) =>
-            t.id === taskId ? { ...t, subtasks: [...t.subtasks, sub as never] } : t,
+            t.id === taskId ? { ...t, touchedAt: new Date().toISOString(), subtasks: [...t.subtasks, sub as never] } : t,
           ),
         );
       } catch (error) {
@@ -410,7 +411,7 @@ export function useTasksState(
         before = prev;
         return prev.map((t) =>
           t.id === taskId
-            ? { ...t, subtasks: t.subtasks.map((s) => (s.id === subtaskId ? { ...s, done } : s)) }
+            ? { ...t, touchedAt: new Date().toISOString(), subtasks: t.subtasks.map((s) => (s.id === subtaskId ? { ...s, done } : s)) }
             : t,
         );
       });
@@ -434,7 +435,7 @@ export function useTasksState(
         before = prev;
         return prev.map((t) =>
           t.id === taskId
-            ? { ...t, subtasks: t.subtasks.filter((s) => s.id !== subtaskId) }
+            ? { ...t, touchedAt: new Date().toISOString(), subtasks: t.subtasks.filter((s) => s.id !== subtaskId) }
             : t,
         );
       });
@@ -470,9 +471,11 @@ export function useTasksState(
       });
       try {
         await request(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+        return true;
       } catch (error) {
         setProjects(before);
         onError((error as Error).message);
+        return false;
       }
     },
     [onError],

@@ -48,6 +48,22 @@ test("every Try it has a goal and an element you can use", () => {
   }
 });
 
+test("a step that asks for a key on a task lets the page receive it, and has words for when there is no task", () => {
+  const asks = TOUR.filter((s) => /point at/i.test(`${s.body} ${s.tryIt ?? ""}`));
+  assert.deepEqual(asks.map((s) => s.id), ["sort", "commit"]);
+  for (const step of asks) {
+    assert.ok(step.interactive && step.anchor, step.id);
+    assert.ok(step.missing, step.id);
+  }
+  for (const step of TOUR.filter((s) => s.tryIt && s.route === "/")) assert.ok(step.missing, step.id);
+});
+
+test("no step offers the arrow keys, which move the tour itself", () => {
+  for (const step of TOUR) {
+    for (const row of step.keys ?? []) assert.ok(!row.keys.some((k) => "←→".includes(k)), step.id);
+  }
+});
+
 test("the quick-add example reads the way the step says", () => {
   const step = TOUR.find((s) => s.id === "capture")!;
   const typed = step.tryIt!.split("like: ")[1];
@@ -64,4 +80,14 @@ test("single keys in the tour are real task shortcuts", () => {
     const step = TOUR.find((s) => s.id === id)!;
     for (const row of step.keys ?? []) for (const key of row.keys) assert.ok(taskKeys.has(key), `${id}: ${key}`);
   }
+});
+
+test("the tour calls a board's columns columns", () => {
+  assert.equal(TOUR.filter((s) => /\blanes?\b/i.test(`${s.title} ${s.body}`)).length, 0);
+});
+
+test("the tour names the weekly reset and the hours to plan", () => {
+  const body = (id: string) => TOUR.find((s) => s.id === id)!.body;
+  assert.match(body("wrap"), /weekly reset/);
+  assert.match(body("settings"), /hours to plan/);
 });

@@ -15,7 +15,6 @@ const summary: ProjectSummary = {
   blocked: 0,
   estimatedMinutes: 870,
   recordedMinutes: 2295,
-  recordedTodayMinutes: 0,
   recordedWeekMinutes: 380,
 };
 

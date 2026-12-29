@@ -43,6 +43,14 @@ describe("InboxList", () => {
     expect(within(card).getByText("Pick a day for each, or move it to trash")).toBeTruthy();
   });
 
+  it("each row's choices are in view without hovering", () => {
+    setup([fresh(1, 15)]);
+    for (const name of ["Today", "Pick a day", "Move to trash"]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
+    expect(screen.queryAllByTestId("row-hover-cluster")).toHaveLength(0);
+  });
+
   it("shows a quiet line when empty", () => {
     setup([]);
     expect(screen.getByText("Nothing waiting for a day.")).toBeTruthy();

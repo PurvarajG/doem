@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useId, useRef, useState, type CSSProperties } from "react";
 import Icon from "@/components/ui/Icon";
+import WeekTaskItem from "@/components/week/WeekTaskItem";
 import { fmtDate, fmtDay } from "@/lib/format";
 import { useTasks } from "@/lib/store-context";
 import { daysBetween } from "@/lib/parse";
@@ -97,7 +98,10 @@ export default function DashboardTimeline({ todayISO, span = 1 }: { todayISO: st
       </div>
 
       {span <= 3 ? (
-        <HourTimeline days={days} tasks={visibleTasks} projects={projects} todayISO={todayISO} now={now} startHour={startHour} endHour={endHour} onOpenTask={openTask} />
+        <>
+          <HourTimeline days={days} tasks={visibleTasks} projects={projects} todayISO={todayISO} now={now} startHour={startHour} endHour={endHour} onOpenTask={openTask} />
+          <NoTimeSet tasks={visibleTasks.filter((task) => !task.dueTime)} />
+        </>
       ) : (
         <DayTimeline
           days={days}
@@ -113,6 +117,24 @@ export default function DashboardTimeline({ todayISO, span = 1 }: { todayISO: st
       <p aria-live="polite" className="sr-only">
         {announcement}
       </p>
+    </section>
+  );
+}
+
+/** Tasks planned for these days without a time. Kept off the hours, where they would look scheduled. */
+function NoTimeSet({ tasks }: { tasks: DatedTask[] }) {
+  const titleId = useId();
+  if (tasks.length === 0) return null;
+  return (
+    <section aria-labelledby={titleId} className="mt-4 px-3">
+      <h2 id={titleId} className="pb-2 text-meta text-ink-3">
+        No time set
+      </h2>
+      <ul className="flex flex-col gap-2">
+        {tasks.map((task) => (
+          <WeekTaskItem key={task.id} task={task} />
+        ))}
+      </ul>
     </section>
   );
 }
@@ -193,7 +215,6 @@ function HourLane({ iso, tasks, projects, todayISO, now, startHour, endHour, onO
   const hourPct = 100 / (endHour - startHour);
   const isToday = iso === todayISO;
   const timed = tasks.filter((task) => task.dueTime);
-  const unscheduled = tasks.filter((task) => !task.dueTime);
   const currentMinutes = now && isToday ? now.getHours() * 60 + now.getMinutes() : null;
   const currentLeft = currentMinutes === null ? null : ((currentMinutes - startHour * 60) / dayMinutes) * 100;
   const columned = assignColumns(timed);
@@ -216,13 +237,6 @@ function HourLane({ iso, tasks, projects, todayISO, now, startHour, endHour, onO
             <div aria-label="Current time" className="pointer-events-none absolute inset-y-0 z-10 w-px bg-accent" style={{ left: `${currentLeft}%` }} />
           )}
         </div>
-        {unscheduled.length > 0 && (
-          <div aria-label={`Unscheduled tasks for ${fmtDate(iso, todayISO)}`} className="flex flex-wrap gap-1 border-t border-line px-2 py-2">
-            {unscheduled.map((task) => (
-              <TaskButton key={task.id} task={task} color={colorFor(task, projects)} onOpenTask={onOpenTask} />
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );
@@ -363,7 +377,6 @@ function DayTimeline({
                             key={task.id}
                             task={task}
                             color={lane.color}
-                            fill
                             onOpenTask={onOpenTask}
                             bind={bind}
                             wrapClick={wrapClick}
@@ -511,7 +524,6 @@ function DayHeader({ iso, todayISO }: { iso: string; todayISO: string }) {
 function TaskButton({
   task,
   color,
-  fill,
   onOpenTask,
   bind,
   wrapClick,
@@ -519,27 +531,12 @@ function TaskButton({
 }: {
   task: DatedTask;
   color: string;
-  fill?: boolean;
   onOpenTask: (id: string) => void;
-  bind?: (taskId: string, mode: TimelineDragMode) => TimelineDragHandlers;
-  wrapClick?: (onClick: () => void) => () => void;
+  bind: (taskId: string, mode: TimelineDragMode) => TimelineDragHandlers;
+  wrapClick: (onClick: () => void) => () => void;
   /** Live drag preview for THIS task, expressed in real dates, never changes which cell it renders in. */
   preview?: { scheduled: string; finishDate?: string } | null;
 }) {
-  if (!bind || !wrapClick) {
-    return (
-      <button
-        type="button"
-        data-testid="timeline-bar"
-        onClick={() => onOpenTask(task.id)}
-        title={task.title}
-        className={`${fill ? "block w-full" : "inline-block max-w-[12rem]"} px-2 py-1 ${barChrome(task.status === "done")}`}
-        style={{ backgroundColor: color, ...BAR_INK }}
-      >
-        {task.title}
-      </button>
-    );
-  }
   const move = bind(task.id, "move");
   // A day cell is exactly one day-column wide, so the preview offset/width can be expressed as
   // whole multiples of the cell's own box: a translate for a relocation, or a wider box (with a
@@ -555,7 +552,7 @@ function TaskButton({
     }
   }
   return (
-    <div className={`relative ${fill ? "block w-full" : "inline-block max-w-[12rem]"}`} style={previewStyle}>
+    <div className="relative block w-full" style={previewStyle}>
       <button
         type="button"
         data-testid="timeline-bar"

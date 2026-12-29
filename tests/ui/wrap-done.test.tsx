@@ -8,23 +8,23 @@ const B = makeTask({ id: "bbbbbbbb-1111-4111-8111-111111111111", title: "Pay tax
 const LINE = "A steady day, and the venue call is done.";
 
 describe("WrapDone", () => {
-  test("header label, count and focused total, no calm line", () => {
-    renderWorkspace(<WrapDone tasks={[A, B]} focusedMinutes={220} />, emptyWorkspace({ tasks: [A, B] }));
+  test("header label, count and tracked total, no calm line", () => {
+    renderWorkspace(<WrapDone tasks={[A, B]} trackedMinutes={220} />, emptyWorkspace({ tasks: [A, B] }));
     expect(screen.getByRole("heading", { name: "Done today" })).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
-    expect(screen.getByText("3h 40m focused")).toBeInTheDocument();
+    expect(screen.getByText("3h 40m tracked")).toBeInTheDocument();
     expect(screen.queryByText(LINE)).toBeNull();
   });
 
   test("rows are visible and struck through", () => {
-    renderWorkspace(<WrapDone tasks={[A]} focusedMinutes={20} />, emptyWorkspace({ tasks: [A] }));
+    renderWorkspace(<WrapDone tasks={[A]} trackedMinutes={20} />, emptyWorkspace({ tasks: [A] }));
     expect(screen.getByText("Book van")).toHaveClass("line-through");
     expect(screen.getByText("15m")).toBeInTheDocument();
   });
 
   test("checkbox reopens the task", async () => {
     const { mock } = renderWorkspace(
-      <WrapDone tasks={[A]} focusedMinutes={20} />,
+      <WrapDone tasks={[A]} trackedMinutes={20} />,
       emptyWorkspace({ tasks: [A] }),
     );
     const box = screen.getByRole("checkbox", { name: "Reopen Book van" });
@@ -34,10 +34,10 @@ describe("WrapDone", () => {
   });
 
   test("empty still renders the card header, no line", () => {
-    renderWorkspace(<WrapDone tasks={[]} focusedMinutes={0} />);
+    renderWorkspace(<WrapDone tasks={[]} trackedMinutes={0} />);
     expect(screen.getByRole("heading", { name: "Done today" })).toBeInTheDocument();
     expect(screen.queryByText(LINE)).toBeNull();
-    expect(screen.getByText("0m focused")).toBeInTheDocument();
+    expect(screen.getByText("0m tracked")).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 });

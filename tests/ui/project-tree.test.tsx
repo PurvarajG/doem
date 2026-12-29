@@ -119,28 +119,28 @@ describe("ProjectTree", () => {
     const tree = document.querySelector<HTMLElement>('[data-part="tree"]')!;
     expect(tree.querySelectorAll('[data-part="tree-row"], [data-part="tree-more"]')).toHaveLength(3);
     expect(within(tree).getByRole("link", { name: "2 more" })).toHaveAttribute("href", "/projects/p1");
-    expect(within(tree).getByRole("button", { name: "Add list" })).toBeInTheDocument();
+    expect(within(tree).getByRole("button", { name: "Add column" })).toBeInTheDocument();
   });
 
-  it("keeps Add list under the open project even without stages", async () => {
+  it("keeps Add column under the open project even without stages", async () => {
     nav.pathname = "/projects/p2";
     renderWorkspace(<ProjectTree />, noStagesWorkspace());
     await screen.findByRole("link", { name: /Beta/ });
     const trees = Array.from(document.querySelectorAll<HTMLElement>('[data-part="tree"]'));
     expect(trees).toHaveLength(1);
-    expect(within(trees[0]).getByRole("button", { name: "Add list" })).toBeInTheDocument();
+    expect(within(trees[0]).getByRole("button", { name: "Add column" })).toBeInTheDocument();
     expect(trees[0].querySelectorAll('[data-part="tree-row"]')).toHaveLength(0);
   });
 
-  it("Add list opens the input in the open tree only", async () => {
+  it("Add column opens the input in the open tree only", async () => {
     renderWorkspace(<ProjectTree />, workspace());
     await screen.findByRole("link", { name: /Alpha/ });
-    const buttons = await screen.findAllByRole("button", { name: "Add list" });
+    const buttons = await screen.findAllByRole("button", { name: "Add column" });
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
-    expect(screen.getAllByRole("textbox", { name: "List name" })).toHaveLength(1);
+    expect(screen.getAllByRole("textbox", { name: "Column name" })).toHaveLength(1);
     const tree = document.querySelector<HTMLElement>('[data-part="tree"]')!;
-    expect(within(tree).getByRole("textbox", { name: "List name" })).toBeInTheDocument();
+    expect(within(tree).getByRole("textbox", { name: "Column name" })).toBeInTheDocument();
   });
 
   it("New project button shows a 16px plus icon", async () => {
@@ -150,12 +150,12 @@ describe("ProjectTree", () => {
     expect(svg).toHaveAttribute("height", "16");
   });
 
-  it("Add list calls addStage with the typed name", async () => {
+  it("Add column calls addStage with the typed name", async () => {
     nav.pathname = "/projects/p1";
     const { mock } = renderWorkspace(<ProjectTree />, workspace());
     await screen.findByRole("link", { name: /Alpha/ });
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add list" }))[0]);
-    const input = screen.getByRole("textbox", { name: "List name" });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add column" }))[0]);
+    const input = screen.getByRole("textbox", { name: "Column name" });
     fireEvent.change(input, { target: { value: "Review" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
@@ -165,15 +165,15 @@ describe("ProjectTree", () => {
     );
   });
 
-  it("Escape cancels Add list without creating", async () => {
+  it("Escape cancels Add column without creating", async () => {
     nav.pathname = "/projects/p1";
     const { mock } = renderWorkspace(<ProjectTree />, workspace());
     await screen.findByRole("link", { name: /Alpha/ });
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add list" }))[0]);
-    const input = screen.getByRole("textbox", { name: "List name" });
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add column" }))[0]);
+    const input = screen.getByRole("textbox", { name: "Column name" });
     fireEvent.change(input, { target: { value: "Nope" } });
     fireEvent.keyDown(input, { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "List name" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Column name" })).toBeNull();
     expect(mock.calls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 

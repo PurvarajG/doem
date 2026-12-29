@@ -30,6 +30,19 @@ describe("lane add", () => {
     expect(input).toBeInTheDocument();
   });
 
+  test("a refused task leaves its text in the input", async () => {
+    const { mock } = renderWorkspace(
+      <ul>
+        <LaneAddInput lane="To do" scheduled="2026-11-20" onClose={() => {}} />
+      </ul>,
+      emptyWorkspace(),
+    );
+    const input = await screen.findByRole("textbox", { name: "New task for To do" });
+    mock.failNext("/api/tasks", 400);
+    await userEvent.type(input, "Ship it{Enter}");
+    await waitFor(() => expect(input).toHaveValue("Ship it"));
+  });
+
   test("blur calls onClose", async () => {
     const onClose = vi.fn();
     renderWorkspace(

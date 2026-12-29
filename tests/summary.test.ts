@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { projectSummary, shiftDays, todaySummary } from "../lib/summary";
+import { projectSummary, shiftDays } from "../lib/summary";
 import type { ProjectStage, Task, TimeEntry } from "../lib/types";
 
 const PROJECT = "p1";
@@ -88,22 +88,21 @@ test("a completed task is never overdue, however long it sat", () => {
   assert.equal(projectSummary(PROJECT, tasks, stages, [], TODAY).overdue, 1);
 });
 
-test("estimates cover open work; recorded time covers stopped entries", () => {
+test("estimates cover open work; recorded time covers the running timer too", () => {
   const a = task({ minutes: 60 });
   const b = task({ minutes: 30, status: "done", stageId: "s3" });
   const entries = [
     entry(a.id, `${TODAY}T09:00:00.000Z`, 25),
     entry(a.id, "2026-03-08T09:00:00.000Z", 40),
     entry(b.id, "2026-02-01T09:00:00.000Z", 15),
-    // A running entry has no end time and no minutes, so it can't be totalled.
     { ...entry(a.id, `${TODAY}T11:00:00.000Z`, 0), endedAt: undefined, minutes: undefined },
   ];
 
-  const s = projectSummary(PROJECT, [a, b], stages, entries, TODAY);
+  const now = new Date("2026-03-10T11:30:00.000Z");
+  const s = projectSummary(PROJECT, [a, b], stages, entries, TODAY, now);
   assert.equal(s.estimatedMinutes, 60, "only open tasks are still to be spent");
-  assert.equal(s.recordedMinutes, 80);
-  assert.equal(s.recordedTodayMinutes, 25);
-  assert.equal(s.recordedWeekMinutes, 65, "the trailing week excludes February");
+  assert.equal(s.recordedMinutes, 110);
+  assert.equal(s.recordedWeekMinutes, 95, "the trailing week excludes February");
 });
 
 test("tasks from other projects never leak in", () => {
@@ -112,46 +111,13 @@ test("tasks from other projects never leak in", () => {
   assert.equal(projectSummary(PROJECT, [mine, theirs], stages, [], TODAY).total, 1);
 });
 
-test("today's summary separates due, overdue, and blocked", () => {
-  const tasks = [
-    task({ scheduled: TODAY }),
-    task({ scheduled: "2026-03-09" }),
-    task({ scheduled: TODAY, stageId: "s2" }),
-    task({ scheduled: TODAY, status: "done", stageId: "s3" }),
-  ];
-  const s = todaySummary(tasks, stages, [], TODAY);
-
-  assert.equal(s.dueToday.length, 2);
-  assert.equal(s.overdue.length, 1);
-  assert.equal(s.blocked.length, 1);
-  assert.equal(s.plannedMinutes, 60);
-});
-
-test("a complex task is due on every day of its range", () => {
-  const tasks = [
-    task({ isComplex: true, scheduled: "2026-03-08", finishDate: "2026-03-12" }),
-  ];
-  const s = todaySummary(tasks, stages, [], TODAY);
-  assert.equal(s.dueToday.length, 1, "today falls inside the range");
-  assert.equal(s.overdue.length, 0);
-});
-
 test("a complex task is overdue only once its finish date passes, not its start day", () => {
   const tasks = [
     task({ isComplex: true, scheduled: "2026-03-01", finishDate: "2026-03-09" }),
   ];
-  const s = todaySummary(tasks, stages, [], TODAY);
-  assert.equal(s.dueToday.length, 0, "finished yesterday, not due today");
-  assert.equal(s.overdue.length, 1);
-});
-
-test("a complex task starting tomorrow is neither due nor overdue today", () => {
-  const tasks = [
-    task({ isComplex: true, scheduled: "2026-03-11", finishDate: "2026-03-15" }),
-  ];
-  const s = todaySummary(tasks, stages, [], TODAY);
-  assert.equal(s.dueToday.length, 0);
-  assert.equal(s.overdue.length, 0);
+  assert.equal(projectSummary(PROJECT, tasks, stages, [], TODAY).overdue, 1);
+  const under = [task({ isComplex: true, scheduled: "2026-03-01", finishDate: TODAY })];
+  assert.equal(projectSummary(PROJECT, under, stages, [], TODAY).overdue, 0);
 });
 
 test("day shifting crosses month and year boundaries", () => {
@@ -161,18 +127,11 @@ test("day shifting crosses month and year boundaries", () => {
   assert.equal(shiftDays("2024-02-28", 1), "2024-02-29", "leap year");
 });
 
-test("undated open task is excluded from overdue, today and project date figures", () => {
+test("undated open task is excluded from the overdue figure", () => {
   const dated = task({ id: "d", scheduled: "2026-03-09", minutes: 20 });
   const todayTask = task({ id: "t", scheduled: TODAY, minutes: 40 });
   const inbox = task({ id: "u", scheduled: null, minutes: 50 });
   const inboxComplex = task({ id: "uc", scheduled: null, isComplex: true, finishDate: "2026-03-01" });
-
-  const base = todaySummary([dated, todayTask], stages, [], TODAY);
-  const withInbox = todaySummary([dated, todayTask, inbox, inboxComplex], stages, [], TODAY);
-  assert.deepEqual(withInbox.overdue.map((t) => t.id), ["d"]);
-  assert.deepEqual(withInbox.dueToday.map((t) => t.id), ["t"]);
-  assert.equal(withInbox.plannedMinutes, base.plannedMinutes);
-  assert.equal(withInbox.plannedMinutes, 40);
 
   const ps = projectSummary(PROJECT, [dated, todayTask, inbox, inboxComplex], stages, [], TODAY);
   assert.equal(ps.overdue, 1);

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import Today from "@/components/Today";
@@ -72,12 +72,33 @@ describe("Today dashboard timeline", () => {
     });
   });
 
-  test("collects untimed work in an unscheduled strip", async () => {
-    const task = makeTask({ scheduled: "2026-08-14", title: "Plan the week" });
+  test("lists untimed work under No time set, apart from the hours", async () => {
+    const timed = makeTask({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", scheduled: "2026-08-14", dueTime: "10:00", title: "Call the bank" });
+    const untimed = makeTask({ id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", scheduled: "2026-08-14", title: "Plan the week" });
+    renderWorkspace(<DashboardTimeline todayISO="2026-08-14" />, emptyWorkspace({ tasks: [timed, untimed] }));
+
+    const hours = screen.getByTestId("hour-scale-timeline");
+    expect(await within(hours).findByRole("button", { name: "Call the bank" })).toBeInTheDocument();
+    expect(within(hours).queryByText("Plan the week")).toBeNull();
+
+    const list = screen.getByRole("region", { name: "No time set" });
+    expect(within(list).getByRole("button", { name: "Plan the week" })).toBeInTheDocument();
+    expect(within(list).queryByText("Call the bank")).toBeNull();
+  });
+
+  test("a task that runs over several days is listed on each of them", async () => {
+    const task = makeTask({ scheduled: "2026-08-13", isComplex: true, finishDate: "2026-08-15", title: "Write the report" });
     renderWorkspace(<DashboardTimeline todayISO="2026-08-14" />, emptyWorkspace({ tasks: [task] }));
 
-    expect(await screen.findByRole("button", { name: "Plan the week" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Unscheduled tasks for Fri 14 Aug")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Write the report" })).toBeInTheDocument();
+  });
+
+  test("no list when every task has a time", async () => {
+    const timed = makeTask({ scheduled: "2026-08-14", dueTime: "10:00", title: "Call the bank" });
+    renderWorkspace(<DashboardTimeline todayISO="2026-08-14" />, emptyWorkspace({ tasks: [timed] }));
+
+    await screen.findByRole("button", { name: "Call the bank" });
+    expect(screen.queryByText("No time set")).toBeNull();
   });
 
   test("stacks tasks that share a time slot instead of overlapping them", async () => {
@@ -92,19 +113,6 @@ describe("Today dashboard timeline", () => {
     // Same horizontal slot, different vertical slot.
     expect(bars[0].style.left).toBe(bars[1].style.left);
     expect(bars[0].style.top).not.toBe(bars[1].style.top);
-  });
-
-  test("packs untimed chips side by side rather than one per row", async () => {
-    const a = makeTask({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", scheduled: "2026-08-14", title: "Chip A" });
-    const b = makeTask({ id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", scheduled: "2026-08-14", title: "Chip B" });
-    renderWorkspace(<DashboardTimeline todayISO="2026-08-14" />, emptyWorkspace({ tasks: [a, b] }));
-
-    await screen.findByRole("button", { name: "Chip A" });
-
-    const strip = screen.getByLabelText("Unscheduled tasks for Fri 14 Aug");
-    for (const chip of strip.querySelectorAll('[data-testid="timeline-bar"]')) {
-      expect(chip).not.toHaveClass("w-full");
-    }
   });
 
   test("shows tasks whose project is not loaded yet instead of dropping them", async () => {

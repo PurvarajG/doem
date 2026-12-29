@@ -47,6 +47,8 @@ async function setup(opts: { running?: boolean; stageId?: string } = {}) {
   );
   await waitFor(() => expect(text("stage")).not.toBe("none"));
   if (opts.running) await waitFor(() => expect(text("running")).toBe(T));
+  // moveTask reads the lanes and the running timer from refs that effects fill after that paint.
+  await act(async () => {});
   return r;
 }
 
@@ -83,13 +85,19 @@ describe("board move and the timer", () => {
     expect(mock.calls.some((c) => c.url.includes("/stop"))).toBe(false);
   });
 
-  it.each([
-    ["done", DONE],
-    ["blocked", BLOCKED],
-  ])("stops the running timer when its task moves to a %s lane", async (_n, lane) => {
+  it("clears the running timer on a move to Done, which the server stopped itself", async () => {
+    const { mock } = await setup({ running: true, stageId: ACTIVE.id });
+    mock.respondNext("/api/time-entries", { entries: [], running: null }, "GET");
+    await move(mock, DONE.id);
+    expect(mock.calls.some((c) => c.url === "/api/time-entries/stop")).toBe(false);
+    await waitFor(() => expect(text("running")).toBe("none"));
+    expect(text("action")).toBe("none");
+  });
+
+  it("stops the running timer when its task moves to a blocked lane", async () => {
     const { mock } = await setup({ running: true, stageId: ACTIVE.id });
     mock.respondWith("/api/time-entries/stop", { ...entry(), endedAt: "2026-03-01T09:30:00.000Z" });
-    await move(mock, lane.id);
+    await move(mock, BLOCKED.id);
     expect(mock.calls.some((c) => c.url === "/api/time-entries/stop")).toBe(true);
     await waitFor(() => expect(text("running")).toBe("none"));
     expect(text("action")).toBe("none");

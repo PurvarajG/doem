@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import ShortcutSheet from "@/components/ShortcutSheet";
 import { useTasks } from "@/lib/store-context";
+import { PRIORITY_NAME } from "@/lib/format";
 import { addDays, toISODate } from "@/lib/parse";
+import { isCarried } from "@/lib/today";
 import { isTypingTarget, matchShortcut } from "@/lib/shortcuts";
 import { focusWhenReady } from "@/lib/focus-when-ready";
 import type { Priority } from "@/lib/types";
@@ -13,6 +15,8 @@ const SELECTED = "data-kbd-selected";
 const BLOCKING = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 /** Widgets that use the arrow keys themselves; J and K still work there. */
 const ARROW_WIDGETS = '[role="radiogroup"], [role="tablist"], [role="listbox"], [role="slider"]';
+/** Today's Carried over list, which is worked through from top to bottom. */
+const CARRIED_LIST = "#carried-over-list";
 
 /**
  * "true" is a selection made with the keyboard: it is drawn, announced and
@@ -23,6 +27,24 @@ type Mode = "true" | "hover";
 
 function rows(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>("[data-task-id]"));
+}
+
+const rowId = (el: Element) => el.getAttribute("data-task-id");
+
+/** The ids below a row, then those above, nearest first; and whether it was carried over. */
+function around(all: HTMLElement[], row: HTMLElement) {
+  const at = all.indexOf(row);
+  return {
+    below: all.slice(at + 1).map((r) => rowId(r)!),
+    above: all.slice(0, at).reverse().map((r) => rowId(r)!),
+    carried: row.closest(CARRIED_LIST) !== null,
+  };
+}
+
+/** The row holding the visible focus ring. A mouse click never makes one. */
+function focusedRow(): HTMLElement | null {
+  const el = document.activeElement;
+  return el?.matches(":focus-visible") ? el.closest<HTMLElement>("[data-task-id]") : null;
 }
 
 function clearMarks() {
@@ -48,6 +70,9 @@ export default function KeyboardShortcuts() {
   // the element is remembered too, not only the id.
   const selectedEl = useRef<HTMLElement | null>(null);
   const mode = useRef<Mode>("true");
+  // Where the selection was when its task was finished or moved. If the row
+  // leaves the list, J and K carry on from there.
+  const gap = useRef<ReturnType<typeof around> | null>(null);
 
   const latest = useRef({ api, router, pathname });
   useEffect(() => {
@@ -57,6 +82,13 @@ export default function KeyboardShortcuts() {
   const setAnnouncement = useCallback((text: string) => {
     setAnnounced({ path: latest.current.pathname, text });
   }, []);
+
+  // The app's own news goes through the same region. A live region stays quiet
+  // when its text doesn't change, so every other one ends in a space of its own.
+  const news = api.announcement;
+  useEffect(() => {
+    if (news) setAnnouncement(news.id % 2 ? news.text : `${news.text}\u00a0`);
+  }, [news, setAnnouncement]);
 
   const currentRow = useCallback((): HTMLElement | null => {
     const id = selectedId.current;
@@ -69,6 +101,7 @@ export default function KeyboardShortcuts() {
   const select = useCallback(
     (el: HTMLElement | null, as: Mode = "true") => {
       clearMarks();
+      gap.current = null;
       selectedEl.current = el;
       if (!el) {
         selectedId.current = null;
@@ -94,13 +127,19 @@ export default function KeyboardShortcuts() {
     clearMarks();
     selectedId.current = null;
     selectedEl.current = null;
+    gap.current = null;
   }, [pathname]);
 
   // Rows re-render or vanish when tasks change; keep the mark honest.
   useEffect(() => {
     if (!selectedId.current) return;
     const el = currentRow();
-    if (!el) {
+    // A task moved out of Carried over has left that list, though today's own list
+    // shows it on the same page. Following it would lose the place in Carried over.
+    const task = api.tasks.find((t) => t.id === selectedId.current);
+    const movedOn =
+      gap.current?.carried && !el?.closest(CARRIED_LIST) && task && !isCarried(task, toISODate(new Date()));
+    if (!el || movedOn) {
       selectedId.current = null;
       selectedEl.current = null;
       setAnnouncement("");
@@ -109,12 +148,14 @@ export default function KeyboardShortcuts() {
       selectedEl.current = el;
       el.setAttribute(SELECTED, mode.current);
     }
-  }, [api.tasks, currentRow, setAnnouncement]);
+  }, [api.tasks, api.placed, currentRow, setAnnouncement]);
 
   // The task under the pointer is the target. mousemove, not mouseover, so a
   // list scrolling under a resting pointer never steals a keyboard selection.
   useEffect(() => {
     function onMouseMove(event: MouseEvent) {
+      // Someone tabbing through the list keeps their target when the mouse is nudged.
+      if (focusedRow()) return;
       const target = event.target instanceof Element ? event.target : null;
       const row = target?.closest<HTMLElement>("[data-task-id]") ?? null;
       if (row) {
@@ -126,6 +167,19 @@ export default function KeyboardShortcuts() {
     document.addEventListener("mousemove", onMouseMove, { passive: true });
     return () => document.removeEventListener("mousemove", onMouseMove);
   }, [select]);
+
+  // Tabbing into a task makes it the target. The screen reader is already
+  // reading the focused control, so this adds no announcement of its own.
+  useEffect(() => {
+    function onFocusIn() {
+      const row = focusedRow();
+      if (!row || (row === selectedEl.current && mode.current === "true")) return;
+      select(row);
+      setAnnouncement("");
+    }
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [select, setAnnouncement]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -171,8 +225,9 @@ export default function KeyboardShortcuts() {
         return;
       }
 
-      const all = rows();
       const current = currentRow();
+      // A row on its way out is no place to land; the current one may be leaving.
+      const all = rows().filter((r) => r === current || !api.held.has(rowId(r)!));
       if (!current) {
         selectedId.current = null;
         selectedEl.current = null;
@@ -191,7 +246,11 @@ export default function KeyboardShortcuts() {
         event.preventDefault();
         const index = current ? all.indexOf(current) : -1;
         let target: HTMLElement;
-        if (index === -1) target = action === "next" ? all[0] : all[all.length - 1];
+        const from = gap.current;
+        const ids = !current && from ? (action === "next" ? [...from.below, ...from.above] : [...from.above, ...from.below]) : [];
+        const resumed = ids.map((id) => all.find((r) => rowId(r) === id)).find((r) => r !== undefined);
+        if (resumed) target = resumed;
+        else if (index === -1) target = action === "next" ? all[0] : all[all.length - 1];
         else target = all[Math.min(all.length - 1, Math.max(0, index + (action === "next" ? 1 : -1)))];
         select(target);
         return;
@@ -205,25 +264,45 @@ export default function KeyboardShortcuts() {
       const todayISO = toISODate(new Date());
 
       switch (action) {
-        case "done":
+        case "done": {
+          // A ticked row stays for a moment, so a key held down would untick it.
+          if (event.repeat) break;
+          gap.current = around(all, current);
           void (task.status === "done" ? api.reopenTask(id) : api.completeTask(id));
           break;
+        }
         case "today":
-          if (task.scheduled !== todayISO) void api.rescheduleTasks([id], todayISO);
+          if (task.scheduled === todayISO) break;
+          gap.current = around(all, current);
+          void api.rescheduleTasks([id], todayISO);
           break;
         case "tomorrow":
+          gap.current = around(all, current);
           void api.rescheduleTasks([id], addDays(todayISO, 1));
           break;
         case "priority":
         case "noPriority": {
           const priority = Number(event.key) as Priority;
-          if (task.priority !== priority) void api.patchTask(id, { priority });
+          if (task.priority === priority) break;
+          void api.patchTask(id, { priority }).then((ok) => {
+            if (!ok) return;
+            const name = `“${task.title}”`;
+            api.announce(
+              priority ? `${name} is now ${PRIORITY_NAME[priority].toLowerCase()} priority.` : `${name} has no priority now.`,
+            );
+          });
           break;
         }
         case "pickDate": {
-          const trigger = current.querySelector<HTMLElement>('[aria-label="Not today"]');
-          if (trigger) trigger.click();
-          else api.openTask(id);
+          const trigger = current.querySelector<HTMLElement>("[data-pick-day]");
+          if (!trigger) api.openTask(id);
+          else {
+            // A click would move the task to tomorrow; contextmenu opens the list of days.
+            trigger.focus();
+            // After the focus, which can select the row again and forget the place.
+            gap.current = around(all, current);
+            trigger.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+          }
           break;
         }
         case "timer":
@@ -269,7 +348,7 @@ export default function KeyboardShortcuts() {
   return (
     <>
       <ShortcutSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
-      <div className="sr-only" aria-live="polite">
+      <div data-announcer="" className="sr-only" aria-live="polite">
         {announced.path === pathname ? announced.text : ""}
       </div>
     </>

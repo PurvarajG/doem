@@ -73,11 +73,11 @@ describe("useRangeSegments", () => {
     mount(null, "2026-11-13");
     await new Promise((r) => setTimeout(r, 20));
     expect(latest.current.segments).toEqual([]);
-    // The provider's own startup read of the running segment asks for an
-    // empty now..now range; only a real range would be the hook's.
+    // The provider reads the running segment and the last two weeks for itself;
+    // only a range ending on the asked-for day would be the hook's.
     const rangeUrls = urls.filter((u) => {
       const q = new URL(u, "http://x").searchParams;
-      return q.get("from") !== q.get("to");
+      return q.get("to") === new Date(2026, 10, 14).toISOString();
     });
     expect(rangeUrls).toHaveLength(0);
   });

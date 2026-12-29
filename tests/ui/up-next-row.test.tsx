@@ -198,4 +198,11 @@ describe("UpNextRow", () => {
       expect(mock.calls.some((c) => c.method === "POST" && c.url === "/api/time-entries")).toBe(true),
     );
   });
+
+  it("double-clicking Not today moves one task", async () => {
+    const { mock } = setup();
+    await userEvent.setup().dblClick(screen.getByRole("button", { name: "Not today" }));
+    await waitFor(() => expect(mock.calls.length).toBeGreaterThan(0));
+    expect(mock.calls.filter((c) => c.method === "POST" && c.url === "/api/tasks/reschedule")).toHaveLength(1);
+  });
 });

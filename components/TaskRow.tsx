@@ -2,7 +2,7 @@
 
 import { Children, useMemo, useState } from "react";
 import { useTasks } from "@/lib/store-context";
-import { fmt, fmtDate, fmtDay, fmtRepeat, fmtTime } from "@/lib/format";
+import { fmtDate, fmtDay, fmtEstimate, fmtRepeat, fmtTime } from "@/lib/format";
 import { isBlocked, isHiddenUntil } from "@/lib/next";
 import { projectColorVar, type Task } from "@/lib/types";
 import { hasTextSelection } from "@/lib/selection";
@@ -27,6 +27,14 @@ function blockerText(task: Task, byId: Map<string, Task>): string | null {
 }
 
 export const ITEM = "inline-flex items-center gap-1 whitespace-nowrap";
+
+/** For onClickCapture around row buttons: the row leaves on the first click, so a double-click's second would hit the next task. */
+export function ignoreRepeatClick(e: React.MouseEvent) {
+  if (e.detail > 1) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}
 
 /** The one-line meta of a task: every fact is its own chip or icon item, never run-on text. */
 export function TaskMeta({
@@ -108,7 +116,7 @@ export function TaskMeta({
       {showEst && (
         <span className={ITEM}>
           <Icon name="clock" size={13} />
-          {fmt(task.minutes)}
+          {fmtEstimate(task)}
         </span>
       )}
       {task.dueTime && (
@@ -141,6 +149,8 @@ export default function TaskRow({
   dragHandleProps,
   trailing,
   actions,
+  showActions = false,
+  decisionLayout = false,
   showCarried = true,
   hideCheckbox = false,
   meta,
@@ -158,6 +168,10 @@ export default function TaskRow({
   trailing?: React.ReactNode;
   /** Replaces the default hover/focus action cluster (timer, postpone, subtask, menu). */
   actions?: React.ReactNode;
+  /** Keeps `actions` in view, for a list that asks for a decision on every row. */
+  showActions?: boolean;
+  /** Gives decision rows a separate title line in Comfortable density. */
+  decisionLayout?: boolean;
   /** When false, drops the carried-over fill and meta item (the Carried over section already says so). */
   showCarried?: boolean;
   /** Renders an empty 20px spacer in place of the checkbox (Trash rows), so titles still align. */
@@ -165,11 +179,12 @@ export default function TaskRow({
   /** Extra meta items, rendered last on the meta line (build them with ITEM). */
   meta?: React.ReactNode;
 }) {
-  const { openTask, completeTask, reopenTask, trashTask, patchTask } = useTasks();
+  const { openTask, completeTask, reopenTask, trashTask, patchTask, held } = useTasks();
   const [open, setOpen] = useState(false);
 
-  const done = task.status === "done";
-  const carriedOver = showCarried && !done && !!task.scheduled && task.scheduled < todayISO;
+  const done = task.status === "done" || held.has(task.id);
+  // A row that is only held keeps every meta item, so its height does not change.
+  const carriedOver = showCarried && task.status !== "done" && !!task.scheduled && task.scheduled < todayISO;
   const notToday = !done && task.scheduled !== todayISO;
   const doneSubtasks = task.subtasks.filter((s) => s.done).length;
 
@@ -180,6 +195,38 @@ export default function TaskRow({
     { id: "open", label: "Open", icon: "panel" as const, onSelect: () => openTask(task.id) },
     { id: "trash", label: "Move to trash", danger: true, onSelect: () => void trashTask(task.id) },
   ];
+
+  // Out of flow so it reserves no width. Shown on hover and whenever a control in
+  // the row has focus; opacity keeps the controls tabbable. With a trailing
+  // control it opens to that control's left, never on top of it.
+  const hoverButtons = (
+    <div
+      data-testid="row-hover-cluster"
+      onClickCapture={ignoreRepeatClick}
+      className={`pointer-events-none absolute inset-y-0 ${trailing ? "right-full mr-2" : "right-2"} flex items-center gap-2 rounded-row [opacity:0] group-hover:pointer-events-auto group-hover:[opacity:1] group-focus-within:pointer-events-auto group-focus-within:[opacity:1] group-data-[kbd-selected=true]:pointer-events-auto group-data-[kbd-selected=true]:[opacity:1]`}
+    >
+      {actions ?? (
+        <>
+          {!done && <TimerButton taskId={task.id} title={task.title} />}
+          {!done && <FocusButton task={task} />}
+          {!done && <PostponeButton task={task} todayISO={todayISO} onTomorrow={onPushTomorrow} />}
+          <IconButton
+            icon="plus"
+            label="Add subtask"
+            shape="tile"
+            onClick={() => setOpen(true)}
+          />
+          <Menu
+            variant="icon"
+            label={<Icon name="more" />}
+            ariaLabel={`More actions for ${task.title}`}
+            items={menuItems}
+            className="shrink-0"
+          />
+        </>
+      )}
+    </div>
+  );
 
   return (
     <li
@@ -215,7 +262,7 @@ export default function TaskRow({
         )}
       </div>
 
-      <div className="min-w-0">
+      <div className={`min-w-0 ${decisionLayout ? "[[data-density=comfortable]_&]:col-span-2" : ""}`}>
         {/* The title is the way into the full editor, from every list. */}
         <button
           type="button"
@@ -230,7 +277,7 @@ export default function TaskRow({
           {task.title}
         </button>
 
-        <TaskMeta task={task} todayISO={todayISO} showProject={showProject} showDate={showDate} hidePriority={done}>
+        <TaskMeta task={task} todayISO={todayISO} showProject={showProject} showDate={showDate} hidePriority={task.status === "done"}>
           {task.subtasks.length > 0 && (
             <button
               type="button"
@@ -259,37 +306,24 @@ export default function TaskRow({
         )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className={`relative flex items-center gap-2 ${decisionLayout ? "[[data-density=comfortable]_&]:col-start-2 [[data-density=comfortable]_&]:col-span-2 [[data-density=comfortable]_&]:justify-end" : ""}`} onClickCapture={ignoreRepeatClick}>
         {trailing}
-        <span className="font-mono text-meta text-ink-3 group-hover:[opacity:0] group-focus-within:[opacity:0] group-data-[kbd-selected=true]:[opacity:0]">{fmt(task.minutes)}</span>
+        {showActions && actions}
+        <span
+          className={`font-mono text-meta text-ink-3 ${
+            showActions
+              ? "min-w-[9ch] text-right" // fits "about 30m", so the buttons line up down the list
+              : trailing
+              ? ""
+              : "group-hover:[opacity:0] group-focus-within:[opacity:0] group-data-[kbd-selected=true]:[opacity:0]"
+          }`}
+        >
+          {fmtEstimate(task)}
+        </span>
+        {trailing && !showActions && hoverButtons}
       </div>
 
-      {/* Out of flow so it reserves no width. Shown on hover and whenever a control in the row has focus; opacity keeps the controls tabbable. */}
-      <div
-        data-testid="row-hover-cluster"
-        className="pointer-events-none absolute inset-y-0 right-2 flex items-center gap-2 rounded-row [opacity:0] group-hover:pointer-events-auto group-hover:[opacity:1] group-focus-within:pointer-events-auto group-focus-within:[opacity:1] group-data-[kbd-selected=true]:pointer-events-auto group-data-[kbd-selected=true]:[opacity:1]"
-      >
-        {actions ?? (
-          <>
-            {!done && <TimerButton taskId={task.id} title={task.title} />}
-            {!done && <FocusButton task={task} />}
-            {!done && <PostponeButton task={task} todayISO={todayISO} onTomorrow={onPushTomorrow} />}
-            <IconButton
-              icon="plus"
-              label="Add subtask"
-              shape="tile"
-              onClick={() => setOpen(true)}
-            />
-            <Menu
-              variant="icon"
-              label={<Icon name="more" />}
-              ariaLabel={`More actions for ${task.title}`}
-              items={menuItems}
-              className="shrink-0"
-            />
-          </>
-        )}
-      </div>
+      {!trailing && !showActions && hoverButtons}
     </li>
   );
 }

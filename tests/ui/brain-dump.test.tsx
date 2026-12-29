@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import BrainDump from "@/components/inbox/BrainDump";
 import { useTasks } from "@/lib/store-context";
 import { emptyWorkspace, makeProject, makeTask, renderWorkspace } from "./harness";
@@ -30,7 +30,50 @@ async function setup() {
 const area = () => screen.getByLabelText("Brain dump") as HTMLTextAreaElement;
 const addBtn = () => screen.getByRole("button", { name: /^Add (tasks?|\d+ tasks)$/ });
 
+let blocked = false;
+beforeEach(() => {
+  const store = new Map<string, string>();
+  blocked = false;
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (blocked) throw new Error("blocked");
+      store.set(key, value);
+    },
+    removeItem: (key: string) => store.delete(key),
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
 describe("BrainDump", () => {
+  test("an unfinished list is still there after leaving the page, until it is added", async () => {
+    const first = await setup();
+    await userEvent.type(area(), "one{Enter}two");
+    first.unmount();
+
+    const second = await setup();
+    expect(area()).toHaveValue("one\ntwo");
+    second.mock.respondWith("/api/tasks/batch", [N1, N2].map((id) => makeTask({ id, scheduled: null })));
+    await userEvent.click(addBtn());
+    await userEvent.click(
+      within(screen.getByRole("region", { name: "Add several tasks" })).getByRole("button", { name: "Add" }),
+    );
+    await waitFor(() => expect(area()).toHaveValue(""));
+    second.unmount();
+
+    await setup();
+    expect(area()).toHaveValue("");
+  });
+
+  test("typing still works when storage is blocked", async () => {
+    blocked = true;
+    await setup();
+    await userEvent.type(area(), "one");
+    expect(area()).toHaveValue("one");
+    await userEvent.clear(area());
+    expect(area()).toHaveValue("");
+  });
+
   test("the button is disabled on blank text", async () => {
     await setup();
     expect(addBtn()).toBeDisabled();

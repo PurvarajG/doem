@@ -80,7 +80,7 @@ function AddBody({
     <Dialog
       open
       onClose={onClose}
-      title="Add a lane"
+      title="Add a column"
       initialFocusRef={nameRef}
       actions={
         <>
@@ -91,7 +91,7 @@ function AddBody({
         </>
       }
     >
-      <LabelledField id="new-column-name" label="Lane name">
+      <LabelledField id="new-column-name" label="Column name">
         <Input
           id="new-column-name"
           ref={nameRef}
@@ -184,7 +184,7 @@ function RenameBody({
         </>
       }
     >
-      <LabelledField id="rename-column-name" label="Lane name">
+      <LabelledField id="rename-column-name" label="Column name">
         <Input
           id="rename-column-name"
           ref={ref}

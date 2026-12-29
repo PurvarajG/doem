@@ -27,6 +27,21 @@ describe("TaskRow", () => {
     expect(title.className).toContain("min-w-0");
   });
 
+  test("decision layout is opt-in; standard rows retain their layout", () => {
+    const standard = makeTask({ title: "Standard fixture" });
+    const decision = makeTask({ id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", title: "Decision fixture" });
+    renderWorkspace(<ul><TaskRow task={standard} todayISO={TODAY} /><TaskRow task={decision} todayISO={TODAY} decisionLayout showActions actions={<button>Keep</button>} /></ul>, emptyWorkspace({ tasks: [standard, decision] }));
+    expect(screen.getByRole("button", { name: standard.title }).parentElement!.className).not.toContain("col-span-2");
+    expect(screen.getByRole("button", { name: decision.title }).parentElement!.className).toContain("[[data-density=comfortable]_&]:col-span-2");
+    expect(screen.getByRole("button", { name: "Keep" }).parentElement!.className).toContain("[[data-density=comfortable]_&]:col-start-2");
+  });
+
+  test("an estimate nobody gave reads as a guess", async () => {
+    const task = makeTask({ minutes: 30, noEstimate: true });
+    renderWorkspace(<ul><TaskRow task={task} todayISO={TODAY} /></ul>, emptyWorkspace({ tasks: [task] }));
+    expect(await screen.findByText("about 30m")).toBeInTheDocument();
+  });
+
   test("meta line shows priority, project and repeat mode", async () => {
     const project = makeProject();
     const task = makeTask({ priority: 1, projectId: project.id, recurrence: { freq: "weekly", interval: 1 } });
@@ -112,6 +127,21 @@ describe("TaskRow", () => {
     expect(est[0].closest("li")?.className).toContain("_auto]");
   });
 
+  test("hover buttons stop short of trailing controls, so those stay clickable", async () => {
+    const task = makeTask();
+    renderWorkspace(
+      <ul><TaskRow task={task} todayISO={TODAY} trailing={<button data-testid="trail" />} /></ul>,
+      emptyWorkspace({ tasks: [task] }),
+    );
+    const cell = (await screen.findByTestId("trail")).parentElement!;
+    const cluster = screen.getByTestId("row-hover-cluster");
+    // Anchored to the left edge of the cell that holds the trailing control.
+    expect(cluster.parentElement).toBe(cell);
+    expect(cell.className).toContain("relative");
+    expect(cluster.className).toContain("right-full");
+    expect(cluster.className).not.toContain("right-2");
+  });
+
   test("trailing renders in the right cell before the estimate", async () => {
     const task = makeTask({ minutes: 45 });
     renderWorkspace(
@@ -155,6 +185,44 @@ describe("TaskRow", () => {
     renderWorkspace(<ul><TaskRow task={task} todayISO={TODAY} compact={compact} /></ul>, emptyWorkspace({ tasks: [task] }));
     await screen.findByRole("button", { name: "Write the plan" });
     expect(screen.getByTestId("row-hover-cluster").className).toMatch(/(^|\s)absolute(\s|$)/);
+  });
+
+  test("showActions keeps the actions and the estimate in view, with no hover cluster", async () => {
+    const task = makeTask({ minutes: 45 });
+    renderWorkspace(
+      <ul><TaskRow task={task} todayISO={TODAY} actions={<button>Keep</button>} showActions /></ul>,
+      emptyWorkspace({ tasks: [task] }),
+    );
+    expect(await screen.findByRole("button", { name: "Keep" })).toBeInTheDocument();
+    expect(screen.queryByTestId("row-hover-cluster")).toBeNull();
+    expect(screen.getByText(fmt(45)).className).not.toContain("group-hover");
+  });
+
+  // jsdom has no layout, so these read the classes; the widths are measured in the app.
+  test("with showActions the estimate column fits the longest guess", async () => {
+    const task = makeTask({ minutes: 30, noEstimate: true });
+    renderWorkspace(
+      <ul><TaskRow task={task} todayISO={TODAY} actions={<button>Keep</button>} showActions /></ul>,
+      emptyWorkspace({ tasks: [task] }),
+    );
+    const est = await screen.findByText("about 30m");
+    const chars = Number(/(?:^|\s)min-w-\[(\d+)ch\]/.exec(est.className)?.[1] ?? 0);
+    expect(chars).toBeGreaterThanOrEqual("about 30m".length);
+  });
+
+  test("without showActions the estimate reserves no width", async () => {
+    const task = makeTask({ minutes: 45 });
+    const other = makeTask({ id: "55555555-5555-4555-8555-555555555555", title: "With a control", minutes: 20 });
+    renderWorkspace(
+      <ul>
+        <TaskRow task={task} todayISO={TODAY} />
+        <TaskRow task={other} todayISO={TODAY} trailing={<span />} />
+      </ul>,
+      emptyWorkspace({ tasks: [task, other] }),
+    );
+    for (const est of [await screen.findByText(fmt(45)), screen.getByText(fmt(20))]) {
+      expect(est.className).not.toContain("min-w-");
+    }
   });
 
   test("meta prop renders last inside the meta line", async () => {
@@ -275,5 +343,24 @@ describe("TaskRow", () => {
     expect(within(clusters[0]).getByRole("button", { name: `Focus on ${task.title}` })).toBeInTheDocument();
     expect(within(clusters[1]).queryByRole("button", { name: /^Focus on/ })).toBeNull();
     expect(within(clusters[2]).queryByRole("button", { name: /^Focus on/ })).toBeNull();
+  });
+
+  test("double-clicking a row button acts once", async () => {
+    const task = makeTask({ scheduled: TODAY });
+    const { mock } = renderWorkspace(<ul><TaskRow task={task} todayISO={TODAY} /></ul>, emptyWorkspace({ tasks: [task] }));
+    await userEvent.dblClick(await screen.findByRole("button", { name: "Not today" }));
+    await waitFor(() => expect(mock.calls.length).toBeGreaterThan(0));
+    expect(mock.calls.filter((c) => c.method === "POST" && c.url === "/api/tasks/reschedule")).toHaveLength(1);
+  });
+
+  test("double-clicking an always-visible button acts once", async () => {
+    const task = makeTask();
+    const spy = vi.fn();
+    renderWorkspace(
+      <ul><TaskRow task={task} todayISO={TODAY} actions={<button onClick={spy}>Later</button>} showActions /></ul>,
+      emptyWorkspace({ tasks: [task] }),
+    );
+    await userEvent.dblClick(await screen.findByRole("button", { name: "Later" }));
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });

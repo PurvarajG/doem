@@ -4,8 +4,11 @@ import { useState } from "react";
 import { useTasks } from "@/lib/store-context";
 import { suggestedClaudeBlocks, pickClaudeCategory } from "@/lib/claude-sessions";
 import { useClaudeSessions } from "@/lib/useClaudeSessions";
+import { dropText, keepText, latestTurn, nextTurn, useKeptTexts } from "@/lib/keptText";
 import { dayWindow } from "@/lib/tracking-day";
 import { projectColorVar, type Gap, type Segment, type TrackingSettings } from "@/lib/types";
+import { DESCRIPTION_MAX, tooLong } from "@/lib/validate";
+import { notSavedMessage } from "../../DescriptionInput";
 import { HourGridBox, HourRail } from "../../time/HourGrid";
 import Button from "../../ui/Button";
 import Input from "../../ui/Input";
@@ -189,13 +192,22 @@ export default function RibbonModule({ dayISO, isToday }: { dayISO: string; isTo
       {selected && (
         <div className="flex flex-wrap items-center gap-2 rounded-row bg-sunk p-3">
           {selected.kind === "gap" ? (
-            <GapFillForm gap={selected.gap} dayISO={dayISO} onFilled={() => setSelected(null)} />
+            <GapFillForm
+              key={`${selected.gap.startedAt}-${selected.gap.endedAt}`}
+              gap={selected.gap}
+              dayISO={dayISO}
+              onFilled={() => setSelected(null)}
+            />
           ) : (
             <SegmentEditor
+              key={selected.segment.id}
               segment={selected.segment}
-              onSave={(patch) => {
-                patchSegment(selected.segment.id, patch);
-                setSelected(null);
+              onSave={async (patch) => {
+                const { id } = selected.segment;
+                const ok = await patchSegment(id, patch);
+                // Another block may have been opened while this one saved.
+                if (ok) setSelected((now) => (now?.kind === "segment" && now.segment.id === id ? null : now));
+                return ok;
               }}
               onDelete={() => {
                 deleteSegment(selected.segment.id);
@@ -217,14 +229,44 @@ function SegmentEditor({
   onCancel,
 }: {
   segment: Segment;
-  onSave: (patch: { categoryId?: string; note?: string; taskId?: string; activityId?: string }) => void;
+  /** Resolves false when the save failed. */
+  onSave: (patch: { categoryId?: string; note?: string; taskId?: string; activityId?: string }) => Promise<boolean>;
   onDelete: () => void;
   onCancel: () => void;
 }) {
-  const { categories, tasks, projects } = useTasks();
+  const { categories, tasks, projects, segments } = useTasks();
+  const field = `ribbon:${segment.id}`;
+  const kept = useKeptTexts().get(field);
   const [categoryId, setCategoryId] = useState(segment.categoryId);
-  const [note, setNote] = useState(segment.note ?? "");
+  const [note, setNote] = useState(kept?.text ?? segment.note ?? "");
   const [taskId, setTaskId] = useState(segment.taskId ?? "");
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Only a changed description is sent: an old one over the limit must not block the rest.
+  const noteChanged = note !== (segment.note ?? "");
+  /** The description as it is now: `segment` is the copy from the click. */
+  const current = segments.find((s) => s.id === segment.id)?.note ?? "";
+
+  async function save() {
+    setSaving(true);
+    setFailed(false);
+    const turn = nextTurn(field);
+    const ok = await onSave({
+      categoryId,
+      ...(noteChanged ? { note } : {}),
+      ...(taskId !== (segment.taskId ?? "") ? { taskId, activityId: taskId ? "" : undefined } : {}),
+    });
+    // A refused description waits for this block to be opened again.
+    if (turn === latestTurn(field)) {
+      if (ok || !noteChanged) dropText(field);
+      else keepText(field, note, [current, segment.note ?? ""]);
+    }
+    setSaving(false);
+    setFailed(!ok);
+  }
+
+  const refused = !saving && (failed || kept !== undefined);
+  const overtaken = kept !== undefined && current !== kept.text && !kept.over.includes(current);
 
   return (
     <>
@@ -235,27 +277,30 @@ function SegmentEditor({
         onChange={(e) => setNote(e.target.value)}
         placeholder="Note (optional)"
         aria-label="Note"
+        invalid={refused}
         wrapperClassName="min-w-0 flex-1"
       />
-      <Button
-        variant="primary"
-        size="sm"
-        onClick={() =>
-          onSave({
-            categoryId,
-            note,
-            ...(taskId !== (segment.taskId ?? "") ? { taskId, activityId: taskId ? "" : undefined } : {}),
-          })
-        }
-      >
+      <Button variant="primary" size="sm" loading={saving} onClick={() => void save()}>
         Save
       </Button>
-      <Button variant="ghost" size="sm" onClick={onCancel}>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => {
+          dropText(field);
+          onCancel();
+        }}
+      >
         Cancel
       </Button>
       <Button variant="ghost" size="sm" onClick={onDelete}>
         Delete
       </Button>
+      {refused && (
+        <p role="alert" className="order-last basis-full text-meta text-ink-2">
+          {notSavedMessage(noteChanged ? tooLong(note, "A description", DESCRIPTION_MAX) : null, overtaken, "Save", "Cancel")}
+        </p>
+      )}
     </>
   );
 }

@@ -19,6 +19,11 @@ export function fmt(mins: number): string {
   return parts.slice(0, 2).join(" ");
 }
 
+/** A task's estimate, or "about 30m" when nobody gave one. */
+export function fmtEstimate(t: Pick<Task, "minutes" | "noEstimate">): string {
+  return t.noEstimate ? `about ${fmt(t.minutes)}` : fmt(t.minutes);
+}
+
 /** p1 is the most urgent; unset priority sorts last. */
 export function rank(t: Task): number {
   return t.priority === 0 ? 4 : t.priority;

@@ -31,15 +31,49 @@ export function str(value: unknown, field: string, max = 10_000): string {
   return value.slice(0, max);
 }
 
+/** One typed quick-add line, and the title left once its details are out. */
+export const LINE_MAX = 1000;
+export const TITLE_MAX = 500;
+export const NOTES_MAX = 100_000;
+export const DESCRIPTION_MAX = 500;
+
+/** Why this text is too long, or null when it fits. The screen says it in the server's words. */
+export function tooLong(value: string, field: string, max: number): string | null {
+  if (value.length <= max) return null;
+  const n = (count: number) => count.toLocaleString("en-US");
+  // Some callers pass a key such as "note": the message still starts a sentence.
+  const name = field.charAt(0).toUpperCase() + field.slice(1);
+  return `${name} can be up to ${n(max)} characters. This has ${n(value.length)}`;
+}
+
+/** The user's own writing: refuse what doesn't fit, never cut it. */
+export function within(value: string, field: string, max: number): string {
+  const reason = tooLong(value, field, max);
+  if (reason) fail(reason);
+  return value;
+}
+
+/** Text that may be empty, which clears it. */
+export function text(value: unknown, field: string, max: number): string {
+  if (typeof value !== "string") fail(`${field} must be text`);
+  return within(value, field, max);
+}
+
+export function notes(value: unknown, field: string): string {
+  if (typeof value !== "string") fail(`${field} must be text`);
+  return within(value, field, NOTES_MAX);
+}
+
 export function nonEmpty(value: unknown, field: string, max = 500): string {
-  const s = str(value, field, max).trim();
+  if (typeof value !== "string") fail(`${field} must be text`);
+  const s = value.trim();
   if (!s) fail(`${field} can't be empty`);
-  return s;
+  return within(s, field, max);
 }
 
 export function optionalStr(value: unknown, field: string, max = 10_000): string | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  return str(value, field, max);
+  return text(value, field, max);
 }
 
 export function uuid(value: unknown, field: string): string {
@@ -195,6 +229,12 @@ export function recurrence(value: unknown, field: string): Recurrence {
     if (from !== "schedule" && from !== "done") fail(`${field}.from is invalid`);
     out.from = from;
   }
+  if (r.day !== undefined) {
+    if (typeof r.day !== "number" || !Number.isInteger(r.day) || r.day < 1 || r.day > 31) {
+      fail(`${field}.day must be 1-31`);
+    }
+    out.day = r.day;
+  }
   return out;
 }
 
@@ -218,10 +258,10 @@ export function oneOf<T extends string>(value: unknown, field: string, allowed: 
   return value as T;
 }
 
-export function nullablePositiveInt(value: unknown, field: string, max: number): number | null {
+export function nullablePositiveInt(value: unknown, field: string, max: number, min = 1): number | null {
   if (value === null) return null;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
-    fail(`${field} must be a whole number, 1-${max}`);
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    fail(`${field} must be a whole number, ${min}-${max}`);
   }
   return value;
 }

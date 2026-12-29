@@ -6,6 +6,7 @@ import Button from "@/components/ui/Button";
 import { parseQuickAdd } from "@/lib/parse";
 import { useTasks } from "@/lib/store-context";
 import { withSettingsDefaults } from "@/lib/store-context/use-tracking-config";
+import { useStoredText } from "@/lib/useStoredText";
 
 /** Lines per request. Must not exceed MAX_ITEMS in app/api/tasks/batch/route.ts. Each chunk is its own undo entry. */
 export const BRAIN_DUMP_BATCH = 100;
@@ -27,7 +28,8 @@ export default function BrainDump({
 }: { labelledBy?: string } = {}): React.ReactElement {
   const { addTasks, projects, settings } = useTasks();
   const dateOrder = withSettingsDefaults(settings).dateOrder;
-  const [text, setText] = useState("");
+  // Shared by the Inbox and the weekly reset, and kept until the tasks are added.
+  const [text, setText] = useStoredText("doem.brainDumpDraft");
   const [preview, setPreview] = useState<string[] | null>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const busyRef = useRef(false);
@@ -35,7 +37,7 @@ export default function BrainDump({
   const lines = toLines(text);
   const count = lines.length;
   const withProject = lines.filter((l) => {
-    const name = parseQuickAdd(l, new Date(), { dateOrder }).projectName?.toLowerCase();
+    const name = parseQuickAdd(l, new Date(), { dateOrder, projects }).projectName?.toLowerCase();
     return name !== undefined && projects.some((pr) => pr.name.toLowerCase() === name);
   }).length;
   const found =

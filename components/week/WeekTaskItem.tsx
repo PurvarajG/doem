@@ -1,6 +1,6 @@
 "use client";
 
-import { fmt } from "@/lib/format";
+import { fmtEstimate } from "@/lib/format";
 import { useTasks } from "@/lib/store-context";
 import { projectColorVar, type Task } from "@/lib/types";
 import Checkbox from "@/components/ui/Checkbox";
@@ -11,9 +11,9 @@ export interface WeekTaskItemProps {
 
 /** The compact task line inside a day row: checkbox, project dot, title, estimate. */
 export default function WeekTaskItem({ task }: WeekTaskItemProps) {
-  const { projects, completeTask, reopenTask, openTask } = useTasks();
+  const { projects, completeTask, reopenTask, openTask, held } = useTasks();
   const project = task.projectId ? projects.find((p) => p.id === task.projectId) : undefined;
-  const done = task.status === "done";
+  const done = task.status === "done" || held.has(task.id);
 
   return (
     <li data-task-id={task.id} className="kbd-ring flex items-center gap-3 rounded-row text-body">
@@ -36,7 +36,7 @@ export default function WeekTaskItem({ task }: WeekTaskItemProps) {
       >
         {task.title}
       </button>
-      {task.minutes > 0 && <span className="flex-none font-mono text-meta text-ink-3">{fmt(task.minutes)}</span>}
+      {task.minutes > 0 && <span className="flex-none font-mono text-meta text-ink-3">{fmtEstimate(task)}</span>}
     </li>
   );
 }

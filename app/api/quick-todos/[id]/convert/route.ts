@@ -19,6 +19,7 @@ export async function POST(request: Request, { params }: Ctx) {
       projectId: v.optionalUuid(b.projectId, "projectId"),
       scheduled: b.scheduled !== undefined ? v.nullableIsoDate(b.scheduled, "scheduled") : toISODate(new Date()),
       minutes: b.minutes !== undefined ? v.duration(b.minutes, "minutes") : 30,
+      noEstimate: b.minutes === undefined,
       priority: b.priority !== undefined ? v.priority(b.priority, "priority") : 0,
     });
   }, 201);

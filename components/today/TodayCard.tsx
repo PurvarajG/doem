@@ -9,8 +9,7 @@ import UpNextRow from "@/components/today/UpNextRow";
 import Card, { CardHeader } from "@/components/ui/Card";
 import Icon from "@/components/ui/Icon";
 import { fmt } from "@/lib/format";
-import { useTasks } from "@/lib/store-context";
-import { trackedByDay, type TodayLayout } from "@/lib/today";
+import { isCarried, type TodayLayout } from "@/lib/today";
 import type { Task } from "@/lib/types";
 
 const SUB = "flex items-center justify-between px-3 pb-1 pt-4 text-meta text-ink-3";
@@ -28,22 +27,21 @@ function Rows({ tasks, todayISO }: { tasks: Task[]; todayISO: string }) {
 export default function TodayCard({
   layout,
   todayISO,
+  trackedToday,
   inboxCount,
   onSomethingElse,
 }: {
   layout: TodayLayout;
   todayISO: string;
+  trackedToday: number;
   inboxCount: number;
   onSomethingElse: () => void;
 }) {
-  const { timeEntries } = useTasks();
-
   const { upNext, committed, couldAlso, carried, done } = layout;
   const openCount = (upNext ? 1 : 0) + committed.length + couldAlso.length + carried.length;
   const nothingOpen = openCount === 0;
   const nothingPlanned = !upNext && committed.length === 0 && couldAlso.length === 0 && done.length === 0;
   const allDone = nothingOpen && done.length > 0;
-  const trackedToday = trackedByDay(timeEntries, todayISO, 1).at(-1) ?? 0;
 
   return (
     <Card aria-labelledby="today-card-title" className="flex flex-col">
@@ -97,7 +95,11 @@ export default function TodayCard({
           </>
         ) : null}
 
-        <CarriedOver tasks={carried} todayISO={todayISO} />
+        <CarriedOver
+          tasks={carried}
+          todayISO={todayISO}
+          upNextCarried={upNext !== null && isCarried(upNext.task, todayISO)}
+        />
 
         {inboxCount > 0 ? (
           <Link

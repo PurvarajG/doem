@@ -4,11 +4,13 @@ import TopBar from "@/components/TopBar";
 import { renderWorkspace } from "./harness";
 
 let pathname = "/";
+let search = "";
 const push = vi.fn();
 
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
   useRouter: () => ({ push }),
+  useSearchParams: () => new URLSearchParams(search),
 }));
 
 const rect = (r: Partial<DOMRect>): DOMRect =>
@@ -21,6 +23,7 @@ beforeEach(() => {
     return rect({});
   }) as unknown as typeof Element.prototype.getBoundingClientRect;
   pathname = "/";
+  search = "";
   push.mockClear();
   const store = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -54,6 +57,14 @@ describe("TopBar", () => {
     renderBar();
     expect(screen.getByText("Today")).toBeInTheDocument();
     expect(screen.getByText("Wrap up")).toBeInTheDocument();
+  });
+
+  it("shows Today / Weekly reset at /wrap when the page is the reset", () => {
+    pathname = "/wrap";
+    search = "reset=1";
+    renderBar();
+    expect(screen.getByText("Weekly reset")).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByText("Wrap up")).toBeNull();
   });
 
   it("shows You / Settings at /settings", () => {

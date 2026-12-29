@@ -3,8 +3,10 @@
 import { Suspense, useCallback, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useTasks } from "@/lib/store-context";
+import { useWindowTitle } from "@/lib/useWindowTitle";
 import { toISODate } from "@/lib/parse";
 import { projectSummary } from "@/lib/summary";
+import { useNow } from "@/lib/useNow";
 import { projectColorVar } from "@/lib/types";
 import PageHead from "@/components/ui/PageHead";
 import Button from "@/components/ui/Button";
@@ -51,10 +53,16 @@ function Project() {
 
   const project = projects.find((p) => p.id === id);
 
-  const summary = useMemo(
-    () => projectSummary(id, tasks, stages, timeEntries, todayISO),
-    [id, tasks, stages, timeEntries, todayISO],
-  );
+  // The name lives in the browser: a server component would open the database a
+  // second time to read it.
+  useWindowTitle(project?.name.trim(), params);
+
+  // A number, not the Date: a new Date every render would rebuild the summary every time.
+  const minute = useNow()?.getTime();
+  const summary = useMemo(() => {
+    const now = minute === undefined ? new Date() : new Date(minute);
+    return projectSummary(id, tasks, stages, timeEntries, todayISO, now);
+  }, [id, tasks, stages, timeEntries, todayISO, minute]);
   const quiet = useMemo(
     () => goneQuiet(tasks, stages, id, todayISO),
     [tasks, stages, id, todayISO],
@@ -67,7 +75,7 @@ function Project() {
   }
   if (!project) return null;
 
-  const lanes = stages.filter((s) => s.projectId === project.id).length;
+  const columns = stages.filter((s) => s.projectId === project.id).length;
 
   return (
     <PageHead
@@ -81,7 +89,7 @@ function Project() {
         </span>
       }
       title={<span className="select-text">{project.name}</span>}
-      subtitle={`${summary.open} open ${summary.open === 1 ? "task" : "tasks"} across ${lanes} ${lanes === 1 ? "lane" : "lanes"}.`}
+      subtitle={`${summary.open} open ${summary.open === 1 ? "task" : "tasks"} across ${columns} ${columns === 1 ? "column" : "columns"}.`}
       actions={
         <>
           <Button variant="ghost" data-tour="project-settings" onClick={() => setSettingsOpen(true)}>

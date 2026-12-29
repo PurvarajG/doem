@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { withTransaction } from "../db";
 import type { Folder } from "../types";
 import { db, rowToFolder, type FolderRow } from "./rows";
 
@@ -34,4 +35,27 @@ export async function deleteFolder(id: string): Promise<boolean> {
     [id],
   );
   return rows.length > 0;
+}
+
+/**
+ * Undo for deleteFolder: the same folder in its old place, holding the projects
+ * it held. A project filed elsewhere since then stays where it was put.
+ */
+export async function restoreFolder(
+  id: string,
+  input: { name: string; sortOrder: number; projectIds: string[] },
+): Promise<Folder> {
+  return withTransaction(async (tx) => {
+    const rows = await tx.query<FolderRow>(
+      `insert into folders (id, name, sort_order) values ($1, $2, $3)
+       on conflict (id) do update set name = excluded.name
+       returning *`,
+      [id, input.name, input.sortOrder],
+    );
+    await tx.query(`update projects set folder_id = $1 where id = any($2) and folder_id is null`, [
+      id,
+      input.projectIds,
+    ]);
+    return rowToFolder(rows[0]);
+  });
 }

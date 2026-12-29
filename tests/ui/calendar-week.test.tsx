@@ -4,6 +4,7 @@ import WeekGrid from "@/components/calendar/WeekGrid";
 import { weekGrid } from "@/lib/calendar";
 import { toISODate } from "@/lib/parse";
 import { emptyWorkspace, makeProject, makeTask, renderWorkspace } from "./harness";
+import { fmtDate } from "@/lib/format";
 
 const TODAY = "2026-03-10";
 const project = makeProject();
@@ -107,7 +108,7 @@ describe("week calendar", () => {
     await waitFor(() =>
       expect(mock.calls).toContainEqual({ url: `/api/tasks/${planned.id}`, method: "PATCH", body: { scheduled: "2026-03-12" } }),
     );
-    expect(announce).toContain("Ship the board moved to Thu 12 Mar.");
+    expect(announce).toContain(`Ship the board moved to ${fmtDate("2026-03-12", toISODate(new Date()))}.`);
   });
 
   test("the body opens scrolled to the waking hour", async () => {

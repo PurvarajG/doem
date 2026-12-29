@@ -77,17 +77,17 @@ describe("ProjectSettings", () => {
     );
   });
 
-  test("has a Lanes section listing the project's lanes with their actions", async () => {
+  test("has a Columns section listing the project's columns with their actions", async () => {
     const stages = makeStages(project.id);
     const onClose = vi.fn();
     renderWorkspace(
       <ProjectSettings project={project} onClose={onClose} />,
       emptyWorkspace({ projects: [project], stages }),
     );
-    const section = (await screen.findByRole("heading", { name: "Lanes" })).closest("section")!;
+    const section = (await screen.findByRole("heading", { name: "Columns" })).closest("section")!;
     expect(within(section).getAllByRole("listitem")).toHaveLength(4);
     expect(within(section).getByRole("button", { name: "Rename Backlog" })).toBeInTheDocument();
-    expect(within(section).getByRole("button", { name: "Add lane" })).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Add column" })).toBeInTheDocument();
   });
 
   test("archived switch flips", async () => {

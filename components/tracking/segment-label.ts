@@ -1,6 +1,6 @@
 import type { Activity, Category, Project, Segment, Task } from "@/lib/types";
 
-type Labelled = Pick<Segment, "activityId" | "taskId" | "categoryId" | "note">;
+type Labelled = Pick<Segment, "activityId" | "taskId" | "trashedTask" | "categoryId" | "note">;
 
 /** A note as a title: trimmed, up to its first line break. Undefined when nothing is left. */
 export function noteTitle(note: string | undefined): string | undefined {
@@ -35,9 +35,10 @@ export function segmentSubject(
   const activity = activities.find((a) => a.id === segment.activityId);
   if (activity) return { label: activity.name, secondary: note };
   const task = tasks.find((t) => t.id === segment.taskId);
-  if (task) {
-    const project = task.projectId ? projects.find((p) => p.id === task.projectId) : undefined;
-    return { label: task.title, secondary: note, task, project };
+  const named = task ?? segment.trashedTask;
+  if (named) {
+    const project = named.projectId ? projects.find((p) => p.id === named.projectId) : undefined;
+    return { label: named.title, secondary: note, task, project };
   }
   if (note) return { label: note };
   return { label: categories.find((c) => c.id === segment.categoryId)?.name ?? "Untitled" };

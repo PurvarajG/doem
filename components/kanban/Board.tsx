@@ -265,8 +265,8 @@ export default function Board({
           ) : (
             <button
               type="button"
-              aria-label="Add lane"
-              title="Add lane"
+              aria-label="Add column"
+              title="Add column"
               onClick={() => setAddingLane(true)}
               className="grid size-10 shrink-0 place-items-center rounded-tab text-ink-3 inset-ring-1 inset-ring-line-2 hover:bg-sunk"
             >

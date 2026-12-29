@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import TomorrowCard from "@/components/wrap/TomorrowCard";
+import { fmtDate } from "@/lib/format";
 import { emptyWorkspace, makeTask, renderWorkspace } from "./harness";
 
 const TODAY = "2026-11-12";
@@ -57,6 +58,18 @@ describe("TomorrowCard", () => {
     await waitFor(() => expect(mock.calls.length).toBeGreaterThan(0));
     expect(mock.calls[0].url).toBe("/api/tasks/reschedule");
     expect(mock.calls[0].body).toMatchObject({ ids: [B.id], day: null });
+  });
+
+  it("a leftover can be given any day of the coming week in one step", async () => {
+    // jsdom has no layout, and the menu closes when its button is off screen.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 36));
+    const { mock } = setup();
+    const user = userEvent.setup();
+    const row = screen.getByText("Carried one").closest("li") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Pick a day" }));
+    await user.click(await screen.findByRole("menuitem", { name: fmtDate("2026-11-16") }));
+    await waitFor(() => expect(mock.calls[0]?.url).toBe("/api/tasks/reschedule"));
+    expect(mock.calls[0].body).toEqual({ ids: [B.id], day: "2026-11-16" });
   });
 
   it("a complex task has no Later button, a simple one does", () => {

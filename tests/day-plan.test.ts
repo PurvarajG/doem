@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { dayPlan } from "../lib/day-plan";
 import type { PlanBlock } from "../lib/day-plan";
+import type { ExternalEvent } from "../lib/icloud";
 import type { Task } from "../lib/types";
 
 let seq = 0;
@@ -25,7 +26,7 @@ function mk(over: Partial<Task> = {}): Task {
 }
 const at = (h: number, m = 0, s = 0) => new Date(2026, 10, 12, h, m, s);
 const shape = (blocks: PlanBlock[]) =>
-  blocks.map((b) => (b.kind === "task" ? `T${b.task.id}@${b.start}-${b.end}` : `free@${b.start}-${b.end}`));
+  blocks.map((b) => `${b.kind === "task" ? `T${b.task.id}` : b.kind === "event" ? b.title : "free"}@${b.start}-${b.end}`);
 
 test("labels by time of day", () => {
   assert.equal(dayPlan({ open: [], now: at(9), endHour: 18, runningTaskId: null }).label, "This morning");
@@ -182,4 +183,51 @@ test("after the end hour: no blocks, everything is leftover", () => {
   assert.deepEqual(plan.blocks, []);
   assert.deepEqual(plan.leftover, [a, b]);
   assert.equal(plan.to, "18:00");
+});
+
+const event = (title: string, from: Date, to: Date): ExternalEvent => ({
+  id: title, title, start: from.toISOString(), end: to.toISOString(), allDay: false,
+});
+
+test("tasks go around calendar events", () => {
+  const a = mk({ minutes: 60 });
+  const b = mk({ minutes: 30 });
+  const plan = dayPlan({
+    open: [a, b], now: at(14), endHour: 18, runningTaskId: null, events: [event("Offsite", at(15), at(16, 30))],
+  });
+  assert.deepEqual(shape(plan.blocks), [
+    `T${a.id}@14:00-15:00`,
+    "Offsite@15:00-16:30",
+    `T${b.id}@16:30-17:00`,
+    "free@17:00-18:00",
+  ]);
+});
+
+test("a task with a time moves past an event it would overlap", () => {
+  const call = mk({ dueTime: "14:30", minutes: 60 });
+  const plan = dayPlan({
+    open: [call], now: at(14), endHour: 18, runningTaskId: null, events: [event("Review", at(15), at(16))],
+  });
+  assert.deepEqual(shape(plan.blocks), [
+    "free@14:00-15:00", "Review@15:00-16:00", `T${call.id}@16:00-17:00`, "free@17:00-18:00",
+  ]);
+});
+
+test("overlapping events are one block, cut to the rest of the day; all-day ones take no time", () => {
+  const plan = dayPlan({
+    open: [], now: at(14), endHour: 18, runningTaskId: null,
+    events: [
+      event("Workshop", at(13), at(14, 30)),
+      event("Call", at(14, 15), at(15)),
+      event("Dinner", at(17), at(20)),
+      { id: "d", title: "Holiday", start: "2026-11-12", end: "2026-11-13", allDay: true },
+    ],
+  });
+  assert.deepEqual(shape(plan.blocks), ["2 events@14:00-15:00", "free@15:00-17:00", "Dinner@17:00-18:00"]);
+});
+
+test("minutesFor sets how long each task takes", () => {
+  const a = mk({ minutes: 120 });
+  const plan = dayPlan({ open: [a], now: at(15), endHour: 17, runningTaskId: a.id, minutesFor: () => 45 });
+  assert.deepEqual(shape(plan.blocks), [`T${a.id}@15:00-15:45`, "free@15:45-17:00"]);
 });

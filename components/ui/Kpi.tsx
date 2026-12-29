@@ -5,9 +5,13 @@ import Caption from "@/components/ui/Caption";
  * Kpi: one tile of a KPI row. The grid is the caller's job.
  * Formats nothing: callers pass formatted strings (durations as 1h 30m).
  *
- * In a short window (the `short:` variant, under 920px tall) the tile folds to
- * one line: label and value on the left, the foot on the right, no visual.
- * Same facts, about half the height, so the page's list starts higher.
+ * In a short window (the `short:` variant, under 920px tall) the tile folds:
+ * label and value share a line and there is no visual, so the page's list
+ * starts higher. A tile at least 24rem wide (`@sm:`) takes the foot onto that
+ * line too; a narrower one keeps it below, where nothing has to be cut.
+ *
+ * When room runs out the value is the last thing to give: the visual shrinks,
+ * the value drops under its label, and the foot's label is cut before its number.
  */
 export interface KpiProps {
   label: string;
@@ -31,7 +35,7 @@ export default function Kpi({
 }: KpiProps) {
   const Tag = as;
   const classes = [
-    "overflow-hidden rounded-kpi bg-surface ring-1 ring-line short:flex short:items-center",
+    "@container overflow-hidden rounded-kpi bg-surface ring-1 ring-line short:flex short:flex-wrap short:content-between short:items-center",
     className,
   ]
     .filter(Boolean)
@@ -39,8 +43,8 @@ export default function Kpi({
 
   return (
     <Tag data-part="kpi" className={classes}>
-      <div className="flex items-end justify-between gap-2 p-4 short:shrink-0 short:py-3">
-        <dl className="m-0 short:flex short:items-baseline short:gap-3">
+      <div className="flex items-end justify-between gap-2 p-4 short:py-3">
+        <dl className="m-0 shrink-0 short:flex short:shrink short:flex-wrap short:items-baseline short:gap-x-3 short:gap-y-1">
           <Caption as="dt">{label}</Caption>
           <dd className="m-0 mt-2 short:mt-0 font-mono text-kpi font-medium leading-none text-ink">
             {value}
@@ -51,19 +55,19 @@ export default function Kpi({
             ) : null}
           </dd>
         </dl>
-        {visual ? <div className="shrink-0 short:hidden">{visual}</div> : null}
+        {visual ? <div className="min-w-0 overflow-hidden short:hidden">{visual}</div> : null}
       </div>
       {foot ? (
         <div
           data-testid="kpi-foot"
-          className="flex justify-between bg-sunk px-4 py-2 text-meta text-ink-3 short:ml-auto short:min-w-0 short:gap-1.5 short:bg-transparent short:py-0 short:pl-0"
+          className="flex w-full justify-between gap-1.5 bg-sunk px-4 py-2 text-meta text-ink-3 short:py-1 short:@sm:w-auto short:@sm:min-w-0 short:@sm:flex-1 short:@sm:justify-end short:@sm:bg-transparent short:@sm:py-0 short:@sm:pl-0"
         >
-          <span className="short:min-w-0 short:truncate">{foot.label}</span>
+          <span className="min-w-0 truncate">{foot.label}</span>
           <span
             className={
               foot.tone === "up"
-                ? "font-medium text-ok short:shrink-0"
-                : "font-medium text-ink-2 short:shrink-0"
+                ? "shrink-0 font-medium text-ok"
+                : "shrink-0 font-medium text-ink-2"
             }
           >
             {foot.value}

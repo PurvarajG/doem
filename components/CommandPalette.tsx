@@ -140,6 +140,15 @@ export default function CommandPalette() {
         run: () => router.push(item.href),
       });
     }
+    if (!q || matchesQuery("Weekly reset", q)) {
+      out.push({
+        key: "go-reset",
+        group: "Go to",
+        label: "Weekly reset",
+        icon: "repeat",
+        run: () => router.push("/wrap?reset=1"),
+      });
+    }
     out.push({
       key: "new-task",
       group: "Actions",

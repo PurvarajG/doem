@@ -22,6 +22,7 @@ import type {
   Subtask,
   Task,
   TrackingSettings,
+  TrashedTask,
 } from "../types";
 import { SETTINGS_DEFAULTS } from "../types";
 
@@ -53,7 +54,9 @@ export type TaskRow = {
   start_on?: unknown;
   expires_on?: unknown;
   stage_entered_at?: string | Date | null;
+  touched_at?: string | Date | null;
   recurs_from?: string | null;
+  no_estimate?: boolean;
 };
 
 export type ProjectRow = {
@@ -154,6 +157,7 @@ export type TrackingSettingsRow = {
   weekly_reset_day?: number | null;
   claude_awareness?: boolean | null;
   date_order?: string | null;
+  plan_minutes?: number | null;
   updated_at: string;
 };
 
@@ -162,6 +166,7 @@ export type DayReviewRow = {
   energy: number | null;
   note: string | null;
   updated_at: string | Date;
+  reset_done_at: string | Date | null;
 };
 
 /** Normalize a database DATE value to a plain YYYY-MM-DD. */
@@ -239,7 +244,9 @@ export function rowToTask(r: TaskRow, subtasks: Subtask[], blockedBy: string[] =
     startOn: r.start_on ? isoDate(r.start_on) : undefined,
     expiresOn: r.expires_on ? isoDate(r.expires_on) : undefined,
     stageEnteredAt: r.stage_entered_at ? ts(r.stage_entered_at) : undefined,
+    touchedAt: r.touched_at ? ts(r.touched_at) : undefined,
     blockedBy,
+    noEstimate: r.no_estimate || undefined,
   };
 }
 
@@ -313,6 +320,7 @@ export function rowToTrackingSettings(r: TrackingSettingsRow): TrackingSettings 
     weeklyResetDay: r.weekly_reset_day ?? SETTINGS_DEFAULTS.weeklyResetDay,
     claudeAwareness: r.claude_awareness ?? SETTINGS_DEFAULTS.claudeAwareness,
     dateOrder: (r.date_order ?? SETTINGS_DEFAULTS.dateOrder) as DateOrder,
+    planMinutes: r.plan_minutes ?? null,
     updatedAt: ts(r.updated_at),
   };
 }
@@ -323,6 +331,7 @@ export function rowToDayReview(r: DayReviewRow): DayReview {
     energy: (r.energy ?? null) as DayEnergy | null,
     note: r.note ?? null,
     updatedAt: ts(r.updated_at),
+    resetDoneAt: r.reset_done_at ? ts(r.reset_done_at) : undefined,
   };
 }
 
@@ -356,4 +365,25 @@ export async function hydrate(q: Q, rows: TaskRow[]): Promise<Task[]> {
     }
   }
   return rows.map((r) => rowToTask(r, subs.get(r.id) ?? [], blockers.get(r.id) ?? []));
+}
+
+/**
+ * Gives time on a trashed task its title and project. Trashed tasks are in no
+ * task list, and the time tracked on them still has to say what it was.
+ */
+export async function withTrashedTasks<T extends { taskId?: string; trashedTask?: TrashedTask }>(
+  q: Q,
+  items: T[],
+): Promise<T[]> {
+  const ids = [...new Set(items.flatMap((item) => item.taskId ?? []))];
+  if (ids.length === 0) return items;
+  const rows = await q.query<{ id: string; title: string; project_id: string | null }>(
+    `select id, title, project_id from tasks where status = 'trashed' and id = any($1::uuid[])`,
+    [ids],
+  );
+  const trashed = new Map(rows.map((r) => [r.id, { title: r.title, projectId: r.project_id ?? undefined }]));
+  return items.map((item) => {
+    const task = item.taskId ? trashed.get(item.taskId) : undefined;
+    return task ? { ...item, trashedTask: task } : item;
+  });
 }

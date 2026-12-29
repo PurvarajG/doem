@@ -1,26 +1,13 @@
 import { screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import TrackedWeek from "@/components/today/TrackedWeek";
 import { emptyWorkspace, renderWorkspace } from "./harness";
 
-// lib/today.ts lands in parallel; small stand-ins until it does.
-vi.mock("@/lib/today", () => ({
-  weekDays: () => [
-    "2026-11-09",
-    "2026-11-10",
-    "2026-11-11",
-    "2026-11-12",
-    "2026-11-13",
-    "2026-11-14",
-    "2026-11-15",
-  ],
-  trackedByDay: () => [60, 120, 0, 105, 0, 0, 0],
-  plannedByDay: () => [260],
-}));
+const TRACKED = [60, 120, 0, 105, 0, 0, 0];
 
 describe("TrackedWeek", () => {
   it("shows the week total and seven named columns", async () => {
-    renderWorkspace(<TrackedWeek todayISO="2026-11-12" />, emptyWorkspace());
+    renderWorkspace(<TrackedWeek todayISO="2026-11-12" plannedToday={260} tracked={TRACKED} />, emptyWorkspace());
     expect(await screen.findByRole("heading", { name: "Tracked this week" })).toBeTruthy();
     expect(screen.getByText("4h 45m")).toBeTruthy();
     expect(screen.getAllByRole("img")).toHaveLength(7);
@@ -28,8 +15,16 @@ describe("TrackedWeek", () => {
     expect(screen.getByRole("img", { name: "Sun 15 Nov, 0m tracked" })).toBeTruthy();
   });
 
+  it("counts a long week in hours, as Tracking does", async () => {
+    renderWorkspace(
+      <TrackedWeek todayISO="2026-11-12" plannedToday={0} tracked={[600, 600, 600, 171, 0, 0, 0]} />,
+      emptyWorkspace(),
+    );
+    expect(await screen.findByText("32h 51m")).toBeTruthy();
+  });
+
   it("marks only today's column", async () => {
-    renderWorkspace(<TrackedWeek todayISO="2026-11-12" />, emptyWorkspace());
+    renderWorkspace(<TrackedWeek todayISO="2026-11-12" plannedToday={260} tracked={TRACKED} />, emptyWorkspace());
     const today = await screen.findByRole("img", { name: "Thu 12 Nov, 1h 45m tracked" });
     expect(today.getAttribute("data-today")).toBe("true");
     expect(today.getAttribute("aria-current")).toBe("date");
@@ -38,7 +33,7 @@ describe("TrackedWeek", () => {
   });
 
   it("summarises today with readable dates only", async () => {
-    const { container } = renderWorkspace(<TrackedWeek todayISO="2026-11-12" />, emptyWorkspace());
+    const { container } = renderWorkspace(<TrackedWeek todayISO="2026-11-12" plannedToday={260} tracked={TRACKED} />, emptyWorkspace());
     await screen.findByText("Planned");
     expect(screen.getByText("Thu 12 Nov")).toBeTruthy();
     expect(screen.getByText("4h 20m")).toBeTruthy();

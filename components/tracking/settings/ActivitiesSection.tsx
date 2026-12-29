@@ -6,6 +6,7 @@ import type { Activity, Category } from "@/lib/types";
 import { useDragReorder } from "@/lib/useDragReorder";
 import { SETTING_SELECT } from "@/components/settings/SettingRow";
 import Button from "@/components/ui/Button";
+import CommitInput from "@/components/ui/CommitInput";
 import Input from "@/components/ui/Input";
 import Toggle from "@/components/ui/Toggle";
 import CategoryDot from "../CategoryDot";
@@ -163,16 +164,13 @@ function ActivityRow({
         ))}
       </select>
 
-      <Input
+      <CommitInput
         type="number"
         min={1}
-        value={activity.typicalMinutes ?? ""}
+        value={String(activity.typicalMinutes ?? "")}
         aria-label={`Typical minutes for ${activity.name}`}
         placeholder="0"
-        onChange={(e) => {
-          const n = Number(e.target.value);
-          onPatch({ typicalMinutes: n > 0 ? n : 0 });
-        }}
+        onCommit={(next) => onPatch({ typicalMinutes: Number(next) })}
         className="font-mono"
         trailing={<span className="text-meta">min</span>}
         wrapperClassName="w-28"

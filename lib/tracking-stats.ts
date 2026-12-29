@@ -1,6 +1,6 @@
-import { addDays, daysBetween, toISODate } from "./parse";
+import { rangeDays, trackedWeek, type Spent } from "./day-numbers";
+import { addDays, toISODate } from "./parse";
 import { wakingWindow } from "./tracking-day";
-import { weekDays } from "./today";
 import type { Category, CategoryKind, Project, Segment, Task, TrackingSettings } from "./types";
 
 function minutesBetween(fromISO: string, toISO: string): number {
@@ -96,7 +96,7 @@ export function minutesByProject(
   for (const s of segments) {
     if (!s.taskId) continue;
     const task = tasks.find((t) => t.id === s.taskId);
-    const projectId = task?.projectId ?? null;
+    const projectId = (task ?? s.trashedTask)?.projectId ?? null;
     const minutes = minutesBetween(s.startedAt, s.endedAt ?? now.toISOString());
     totals.set(projectId, (totals.get(projectId) ?? 0) + minutes);
   }
@@ -113,29 +113,6 @@ function localMidnight(iso: string): Date {
   return new Date(y, m - 1, d);
 }
 
-/** Local dates, oldest first, `days` long, ending at endISO (inclusive). */
-export function rangeDays(endISO: string, days: number): string[] {
-  return Array.from({ length: Math.max(0, days) }, (_, i) => addDays(endISO, i - (days - 1)));
-}
-
-/** Unrounded minutes of one segment that fall on local day `dayISO`. */
-function segmentMinutesOnDay(s: Segment, dayISO: string, now: Date): number {
-  const from = localMidnight(dayISO).getTime();
-  const to = localMidnight(addDays(dayISO, 1)).getTime();
-  const start = Math.max(new Date(s.startedAt).getTime(), from);
-  const end = Math.min(s.endedAt ? new Date(s.endedAt).getTime() : now.getTime(), to);
-  return Math.max(0, (end - start) / 60_000);
-}
-
-function rawMinutesByDay(segments: Segment[], endISO: string, days: number, now: Date): number[] {
-  return rangeDays(endISO, days).map((d) => segments.reduce((sum, s) => sum + segmentMinutesOnDay(s, d, now), 0));
-}
-
-/** Tracked minutes per local calendar day. A segment crossing local midnight is split; a running one counts to `now`. */
-export function minutesByDay(segments: Segment[], endISO: string, days: number, now: Date): number[] {
-  return rawMinutesByDay(segments, endISO, days, now).map(Math.round);
-}
-
 /** Number of segments that START on each day of rangeDays(endISO, days). */
 export function sessionsByDay(segments: Segment[], endISO: string, days: number): number[] {
   const counts = new Map<string, number>();
@@ -148,11 +125,10 @@ export function sessionsByDay(segments: Segment[], endISO: string, days: number)
 
 /** This week = Monday of todayISO's week up to now. Last week = the full Monday-Sunday week before it. */
 export function weekTotals(segments: Segment[], todayISO: string, now: Date): { thisWeek: number; lastWeek: number } {
-  const monday = weekDays(todayISO)[0];
-  const sum = (a: number[]) => Math.round(a.reduce((x, y) => x + y, 0));
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
   return {
-    thisWeek: sum(rawMinutesByDay(segments, todayISO, daysBetween(monday, todayISO) + 1, now)),
-    lastWeek: sum(rawMinutesByDay(segments, addDays(monday, -1), 7, now)),
+    thisWeek: sum(trackedWeek(segments, todayISO, now)),
+    lastWeek: sum(trackedWeek(segments, addDays(todayISO, -7), now)),
   };
 }
 
@@ -170,28 +146,24 @@ export function weekdayAverage(series: number[], endISO: string): { average: num
   return { average: count === 0 ? 0 : Math.round(total / count), weekdays: count };
 }
 
-/** Tracked minutes per taskId (running counts to now), unrounded. */
-function trackedByTask(segments: Segment[], now: Date): Map<string, number> {
-  const totals = new Map<string, number>();
-  for (const s of segments) {
-    if (!s.taskId) continue;
-    totals.set(s.taskId, (totals.get(s.taskId) ?? 0) + minutesBetween(s.startedAt, s.endedAt ?? now.toISOString()));
-  }
-  return totals;
-}
-
-/** How close tracked time came to the estimate, over estimated tasks that have tracked time. */
+/**
+ * How close tracked time came to the estimate, over the tasks finished from
+ * firstISO to lastISO. An unfinished task has no result to score yet. `spent`
+ * is all the time ever tracked on each task, not only what falls in the period.
+ */
 export function planAccuracy(
   tasks: Task[],
-  segments: Segment[],
-  now: Date,
+  spent: Spent,
+  firstISO: string,
+  lastISO: string,
 ): { percent: number | null; overByAvg: number } {
-  const tracked = trackedByTask(segments, now);
   const scores: number[] = [];
   const overs: number[] = [];
   for (const t of tasks) {
-    const actual = tracked.get(t.id) ?? 0;
-    if (!(t.minutes > 0) || actual <= 0) continue;
+    if (t.status !== "done" || !t.completedAt || t.noEstimate) continue;
+    const finished = toISODate(new Date(t.completedAt));
+    const actual = spent.get(t.id) ?? 0;
+    if (finished < firstISO || finished > lastISO || !(t.minutes > 0) || actual <= 0) continue;
     scores.push(Math.min(t.minutes, actual) / Math.max(t.minutes, actual));
     if (actual > t.minutes) overs.push(actual - t.minutes);
   }
@@ -202,33 +174,13 @@ export function planAccuracy(
   };
 }
 
-/** planAccuracy per day of the range, using segments that start that day; 0 when no task qualifies. */
-export function accuracyByDay(tasks: Task[], segments: Segment[], endISO: string, days: number, now: Date): number[] {
-  return rangeDays(endISO, days).map((d) => {
-    const day = segments.filter((s) => toISODate(new Date(s.startedAt)) === d);
-    return planAccuracy(tasks, day, now).percent ?? 0;
-  });
+/** planAccuracy for each day of the range; 0 when no task that can be scored was finished. */
+export function accuracyByDay(tasks: Task[], spent: Spent, endISO: string, days: number): number[] {
+  return rangeDays(endISO, days).map((d) => planAccuracy(tasks, spent, d, d).percent ?? 0);
 }
 
 export function sessionStats(segments: Segment[], now: Date): { count: number; longest: number } {
   return { count: segments.length, longest: longestStretchMinutes(segments, now) };
-}
-
-/** Sum of estimates of non-trashed tasks scheduled in [startISO, endISO] for a project (null = no project). */
-export function plannedMinutesForProject(
-  tasks: Task[],
-  projectId: string | null,
-  startISO: string,
-  endISO: string,
-): number {
-  let total = 0;
-  for (const t of tasks) {
-    if (t.status === "trashed" || t.scheduled === null) continue;
-    if (t.scheduled < startISO || t.scheduled > endISO) continue;
-    if ((t.projectId ?? null) !== projectId) continue;
-    total += t.minutes;
-  }
-  return total;
 }
 
 /** Mean of each consecutive bucket so the result has at most `points` values. */

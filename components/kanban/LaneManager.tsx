@@ -38,10 +38,10 @@ export default function LaneManager({ project }: { project: Project }) {
   return (
     <section className="space-y-2" aria-labelledby="lanes-heading">
       <Caption as="h3" id="lanes-heading">
-        Lanes
+        Columns
       </Caption>
       <p className="text-meta text-ink-3">
-        The columns of this project&apos;s board, in order. A board keeps one Done lane and at least
+        The columns of this project&apos;s board, in order. A board keeps one Done column and at least
         one other.
       </p>
 
@@ -130,7 +130,7 @@ export default function LaneManager({ project }: { project: Project }) {
       </ul>
 
       <Button icon="plus" onClick={() => setAdding(true)}>
-        Add lane
+        Add column
       </Button>
 
       <p aria-live="polite" className="sr-only">
@@ -142,7 +142,7 @@ export default function LaneManager({ project }: { project: Project }) {
         onClose={() => setAdding(false)}
         onAdd={async (name, kind) => {
           await addStage(project.id, { name, kind });
-          setAnnouncement(`${name} lane added.`);
+          setAnnouncement(`${name} column added.`);
         }}
       />
       <RenameStageDialog

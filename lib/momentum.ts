@@ -51,7 +51,7 @@ function footFor(i: MomentumInput): string | null {
     if (!e.endedAt || !e.minutes) continue;
     if (toISODate(new Date(e.startedAt)) !== i.todayISO) continue;
     total += e.minutes;
-    const pid = projectOf.get(e.taskId);
+    const pid = projectOf.has(e.taskId) ? projectOf.get(e.taskId) : e.trashedTask?.projectId;
     if (pid) byProject.set(pid, (byProject.get(pid) ?? 0) + e.minutes);
   }
   if (total < FOOT_MIN_MINUTES) return null;

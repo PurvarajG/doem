@@ -226,10 +226,17 @@ alter table tasks add column if not exists committed_on date;
 alter table tasks add column if not exists start_on date;
 alter table tasks add column if not exists expires_on date;
 alter table tasks add column if not exists stage_entered_at timestamptz;
+-- When the user last edited, moved or kept the task. Null on tasks nobody has
+-- touched since this column arrived; the weekly reset then goes by older dates.
+alter table tasks add column if not exists touched_at timestamptz;
 
 -- The task a recurring occurrence was spawned from, so reopening the source can
 -- remove its unstarted successor. Not exposed on the Task type or the API.
 alter table tasks add column if not exists recurs_from uuid references tasks(id) on delete set null;
+
+-- True when nobody gave an estimate and `minutes` is only the default. Tasks from
+-- before this column can't tell the two apart, so they count as given.
+alter table tasks add column if not exists no_estimate boolean not null default false;
 
 -- "blocker_id blocks blocked_id". Deleting either task removes the link.
 create table if not exists task_links (
@@ -250,6 +257,8 @@ create table if not exists day_reviews (
   note text,
   updated_at timestamptz not null default now()
 );
+-- When the weekly reset that began on this day was finished; null = not yet.
+alter table day_reviews add column if not exists reset_done_at timestamptz;
 
 alter table tracking_settings add column if not exists today_cap integer not null default 3;
 alter table tracking_settings add column if not exists dock_badge text not null default 'today';
@@ -259,7 +268,11 @@ alter table tracking_settings add column if not exists nudge_minutes integer;
 alter table tracking_settings add column if not exists wrap_hour integer not null default 17;
 alter table tracking_settings add column if not exists weekly_reset_day integer not null default 0;
 alter table tracking_settings add column if not exists claude_awareness boolean not null default false;
+-- On for new installs; a row that exists keeps its value.
+alter table tracking_settings alter column claude_awareness set default true;
 alter table tracking_settings add column if not exists date_order text not null default 'dmy';
+-- null = not asked yet
+alter table tracking_settings add column if not exists plan_minutes integer;
 -- Whether the one-time quick_todos -> inbox copy has run (see migrate.ts).
 alter table tracking_settings add column if not exists quick_todos_migrated boolean not null default false;
 

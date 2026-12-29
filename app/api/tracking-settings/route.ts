@@ -1,6 +1,6 @@
 import { handle, json } from "@/lib/api";
 import { store } from "@/lib/store";
-import { TODAY_CAP_OPTIONS } from "@/lib/types";
+import { PLAN_MINUTES_MAX, PLAN_MINUTES_MIN, TODAY_CAP_OPTIONS } from "@/lib/types";
 import * as v from "@/lib/validate";
 
 export async function GET() {
@@ -41,6 +41,9 @@ export async function PATCH(request: Request) {
       ...(b.weeklyResetDay !== undefined ? { weeklyResetDay: v.weekday(b.weeklyResetDay, "weeklyResetDay") } : {}),
       ...(b.claudeAwareness !== undefined ? { claudeAwareness: v.bool(b.claudeAwareness, "claudeAwareness") } : {}),
       ...(b.dateOrder !== undefined ? { dateOrder: v.oneOf(b.dateOrder, "dateOrder", ["dmy", "mdy"] as const) } : {}),
+      ...(b.planMinutes !== undefined
+        ? { planMinutes: v.nullablePositiveInt(b.planMinutes, "planMinutes", PLAN_MINUTES_MAX, PLAN_MINUTES_MIN) }
+        : {}),
     });
   });
 }

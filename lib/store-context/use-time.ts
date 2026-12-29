@@ -10,6 +10,7 @@ import {
 import type { TimeEntry } from "../types";
 import { request, RequestFailed } from "./request";
 
+/** `runningTaskId` is "" when what runs is an activity, not a task. */
 export type TimerConflictState = { taskId: string; runningTaskId: string };
 
 export type TimeApi = {
@@ -17,7 +18,7 @@ export type TimeApi = {
   setTimeEntries: React.Dispatch<React.SetStateAction<TimeEntry[]>>;
   running: TimeEntry | null;
   setRunning: React.Dispatch<React.SetStateAction<TimeEntry | null>>;
-  /** Set when a start was refused because another task is already being timed. */
+  /** Set when a start was refused because something else is already being timed. */
   timerConflict: TimerConflictState | null;
   dismissTimerConflict: () => void;
   recordedMinutes: (taskId: string) => number;
@@ -25,18 +26,25 @@ export type TimeApi = {
   startTimer: (taskId: string) => Promise<void>;
   /** Stops whatever is running and starts `taskId` in one server-side step. */
   switchTimer: (taskId: string) => Promise<void>;
-  stopTimer: () => Promise<void>;
+  /** The stopped entry, or null when nothing was stopped. */
+  stopTimer: () => Promise<TimeEntry | null>;
+  /** Re-reads entries and the running timer, after the server changed them itself. */
+  refreshTime: () => Promise<void>;
+  /** False when it did not save. */
   addManualEntry: (input: {
     taskId: string;
     startedAt: string;
     minutes: number;
     note?: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   patchTimeEntry: (
     id: string,
     patch: { startedAt?: string; minutes?: number; note?: string },
-  ) => Promise<void>;
-  deleteTimeEntry: (id: string) => Promise<void>;
+  ) => Promise<boolean>;
+  /** Applies a note confirmed by the segment endpoint. */
+  confirmSegmentNote: (id: string, note: string) => void;
+  /** False when the delete failed and was rolled back. */
+  deleteTimeEntry: (id: string) => Promise<boolean>;
   /** The focus session on the running task, or null. */
   focus: FocusSession | null;
   startFocus: (task: {
@@ -53,7 +61,16 @@ export type TimeApi = {
 };
 
 export function useTime(onError: (message: string) => void): TimeApi {
-  const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
+  const [timeEntries, setTimeEntriesState] = useState<TimeEntry[]>([]);
+  const entriesRevision = useRef(0);
+  const entriesRef = useRef<TimeEntry[]>([]);
+  const setTimeEntries = useCallback<TimeApi["setTimeEntries"]>((action) => {
+    entriesRevision.current++;
+    const next = typeof action === "function" ? action(entriesRef.current) : action;
+    entriesRef.current = next;
+    setTimeEntriesState(next);
+  }, []);
+  const pendingNotes = useRef(new Map<string, { base: string | undefined; attempts: { value: string; state: "pending" | "saved" | "failed"; superseded?: boolean }[] }>());
   const [running, setRunningState] = useState<TimeEntry | null>(null);
   const [timerConflict, setTimerConflict] = useState<TimerConflictState | null>(null);
   const [session, setSession] = useState<FocusSession | null>(null);
@@ -118,7 +135,7 @@ export function useTime(onError: (message: string) => void): TimeApi {
         setTimeEntries((prev) => [entry, ...prev]);
       } catch (error) {
         // 409 isn't a failure to report and forget — it's a decision to offer.
-        if (error instanceof RequestFailed && error.status === 409 && error.runningTaskId) {
+        if (error instanceof RequestFailed && error.status === 409 && error.runningTaskId !== undefined) {
           setTimerConflict({ taskId, runningTaskId: error.runningTaskId });
           return;
         }
@@ -127,7 +144,7 @@ export function useTime(onError: (message: string) => void): TimeApi {
         onError((error as Error).message);
       }
     },
-    [onError, setRunning],
+    [onError, setRunning, setTimeEntries],
   );
 
   const switchTimer = useCallback(
@@ -147,18 +164,37 @@ export function useTime(onError: (message: string) => void): TimeApi {
         onError((error as Error).message);
       }
     },
-    [onError, setRunning],
+    [onError, setRunning, setTimeEntries],
   );
 
   const stopTimer = useCallback(async () => {
     try {
-      const stopped = await request<TimeEntry>("/api/time-entries/stop", { method: "POST" });
+      const stopped = await request<TimeEntry | { stopped: null }>("/api/time-entries/stop", { method: "POST" });
       setRunning(null);
+      if (!("id" in stopped)) return null;
       setTimeEntries((prev) => prev.map((e) => (e.id === stopped.id ? stopped : e)));
+      return stopped;
     } catch (error) {
       onError((error as Error).message);
+      return null;
     }
-  }, [onError, setRunning]);
+  }, [onError, setRunning, setTimeEntries]);
+
+  const refreshTime = useCallback(async () => {
+    try {
+      const revision = entriesRevision.current;
+      const fresh = await request<{ entries: TimeEntry[]; running: TimeEntry | null }>("/api/time-entries");
+      if (revision !== entriesRevision.current) return;
+      setTimeEntries(fresh.entries.map((entry) => {
+        const group = pendingNotes.current.get(entry.id);
+        const latest = group?.attempts.filter((attempt) => attempt.state !== "failed" && !attempt.superseded).at(-1);
+        return latest ? { ...entry, note: latest.value } : entry;
+      }));
+      setRunning(fresh.running);
+    } catch {
+      // Keep what we have; the next load catches up.
+    }
+  }, [setRunning, setTimeEntries]);
 
   const addManualEntry = useCallback<TimeApi["addManualEntry"]>(
     async (input) => {
@@ -168,33 +204,82 @@ export function useTime(onError: (message: string) => void): TimeApi {
           body: JSON.stringify(input),
         });
         setTimeEntries((prev) => [entry, ...prev]);
+        return true;
       } catch (error) {
         onError((error as Error).message);
+        return false;
       }
     },
-    [onError],
+    [onError, setTimeEntries],
   );
 
   const patchTimeEntry = useCallback<TimeApi["patchTimeEntry"]>(
     async (id, patch) => {
-      let before: TimeEntry[] = [];
-      setTimeEntries((prev) => {
-        before = prev;
-        return prev.map((e) => (e.id === id ? { ...e, ...patch } : e));
-      });
+      let before: TimeEntry | undefined;
+      const attempt: { value: string; state: "pending" | "saved" | "failed"; superseded?: boolean } | undefined = patch.note === undefined ? undefined : { value: patch.note, state: "pending" };
+      setTimeEntries((prev) => prev.map((e) => {
+        if (e.id !== id) return e;
+        before = e;
+        if (attempt) {
+          let group = pendingNotes.current.get(id);
+          if (!group) {
+            group = { base: e.note, attempts: [] };
+            pendingNotes.current.set(id, group);
+          }
+          group.attempts.push(attempt);
+        }
+        return { ...e, ...patch };
+      }));
       try {
         const saved = await request<TimeEntry>(`/api/time-entries/${id}`, {
           method: "PATCH",
           body: JSON.stringify(patch),
         });
-        setTimeEntries((prev) => prev.map((e) => (e.id === id ? saved : e)));
+        if (attempt) attempt.state = "saved";
+        setTimeEntries((prev) => prev.map((e) => {
+          if (e.id !== id) return e;
+          const next = { ...e };
+          if (patch.note !== undefined && e.note === patch.note) next.note = saved.note;
+          const startCurrent = patch.startedAt !== undefined ? e.startedAt === patch.startedAt : e.startedAt === before?.startedAt;
+          const minutesCurrent = patch.minutes !== undefined ? e.minutes === patch.minutes : e.minutes === before?.minutes;
+          if (patch.startedAt !== undefined && startCurrent) next.startedAt = saved.startedAt;
+          if (patch.minutes !== undefined && minutesCurrent) next.minutes = saved.minutes;
+          if ((patch.startedAt !== undefined || patch.minutes !== undefined) && startCurrent && minutesCurrent) {
+            next.endedAt = saved.endedAt;
+          }
+          return next;
+        }));
+        const group = pendingNotes.current.get(id);
+        if (group && group.attempts.every((a) => a.state !== "pending")) pendingNotes.current.delete(id);
+        return true;
       } catch (error) {
-        setTimeEntries(before);
+        if (attempt) attempt.state = "failed";
+        const group = pendingNotes.current.get(id);
+        const fallback = group?.attempts.filter((a) => a.state !== "failed" && !a.superseded).at(-1)?.value ?? group?.base;
+        setTimeEntries((prev) => prev.map((e) => {
+          if (e.id !== id || !before) return e;
+          const next = { ...e };
+          if (patch.note !== undefined && e.note === patch.note) next.note = group ? fallback : before.note;
+          if (patch.startedAt !== undefined && e.startedAt === patch.startedAt) next.startedAt = before.startedAt;
+          if (patch.minutes !== undefined && e.minutes === patch.minutes) next.minutes = before.minutes;
+          return next;
+        }));
+        if (group && group.attempts.every((a) => a.state !== "pending")) pendingNotes.current.delete(id);
         onError((error as Error).message);
+        return false;
       }
     },
-    [onError],
+    [onError, setTimeEntries],
   );
+
+  const confirmSegmentNote = useCallback((id: string, note: string) => {
+    const group = pendingNotes.current.get(id);
+    if (group) {
+      group.base = note || undefined;
+      for (const attempt of group.attempts) attempt.superseded = true;
+    }
+    setTimeEntries((prev) => prev.map((e) => e.id === id ? { ...e, note: note || undefined } : e));
+  }, [setTimeEntries]);
 
   const deleteTimeEntry = useCallback(
     async (id: string) => {
@@ -205,12 +290,16 @@ export function useTime(onError: (message: string) => void): TimeApi {
       });
       try {
         await request(`/api/time-entries/${id}`, { method: "DELETE" });
+        // A new list, so totals read before the row was gone are read again.
+        setTimeEntries((prev) => prev.filter((e) => e.id !== id));
+        return true;
       } catch (error) {
         setTimeEntries(before);
         onError((error as Error).message);
+        return false;
       }
     },
-    [onError],
+    [onError, setTimeEntries],
   );
 
   const startFocus = useCallback<TimeApi["startFocus"]>(
@@ -258,8 +347,10 @@ export function useTime(onError: (message: string) => void): TimeApi {
     startTimer,
     switchTimer,
     stopTimer,
+    refreshTime,
     addManualEntry,
     patchTimeEntry,
+    confirmSegmentNote,
     deleteTimeEntry,
   };
 }

@@ -8,8 +8,13 @@ permissions:
   contents: write
 
 jobs:
+  check:
+    name: Check before building
+    uses: ./.github/workflows/check.yml
+
   release:
     name: Build and publish Apple Silicon DMG
+    needs: check
     runs-on: macos-15
 
     steps:

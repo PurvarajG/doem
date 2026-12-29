@@ -6,7 +6,7 @@ import { request } from "./request";
 
 export type SettingsPatch = Partial<Omit<TrackingSettings, "updatedAt">>;
 
-/** The eight v2 settings fields with SETTINGS_DEFAULTS filling anything unset. */
+/** The v2 settings fields with SETTINGS_DEFAULTS filling anything unset. */
 export function withSettingsDefaults(
   settings: Partial<TrackingSettings> | null | undefined,
 ): typeof SETTINGS_DEFAULTS {

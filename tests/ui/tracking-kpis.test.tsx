@@ -77,8 +77,8 @@ describe("TrackingKpis", () => {
 
   test("null accuracy and within estimate", () => {
     setup({ accuracy: null, overByAvg: 0 });
-    expect(screen.getByText("No estimates")).toBeTruthy();
-    expect(screen.getByText("Within estimate")).toBeTruthy();
+    expect(screen.getByText("None yet")).toBeTruthy();
+    expect(screen.getByText("Scored when a task is done")).toBeTruthy();
   });
 
   test("singular day", () => {

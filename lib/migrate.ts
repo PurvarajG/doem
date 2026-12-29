@@ -46,6 +46,7 @@ export async function backfill(tx: Tx): Promise<void> {
   await seedGeneralNote(tx);
   await seedTrackingSettings(tx);
   await seedDefaultCategories(tx);
+  await ensureFocusWorkCategory(tx);
   await seedDefaultActivities(tx);
   await migrateTimeEntriesToSegments(tx);
   await backfillPinnedActivities(tx);
@@ -148,6 +149,20 @@ async function seedDefaultCategories(tx: Tx): Promise<void> {
   }
 }
 
+/**
+ * Task timers can't start without this row. Before 1.2.0 it could be deleted,
+ * so put it back for anyone who did.
+ */
+async function ensureFocusWorkCategory(tx: Tx): Promise<void> {
+  const focus = DEFAULT_CATEGORIES.find((c) => FIXED_CATEGORY_IDS[c.name] === FOCUS_WORK_CATEGORY_ID)!;
+  await tx.query(
+    `insert into categories (id, name, color, kind, sort_order)
+     values ($1, $2, $3, $4, coalesce((select max(sort_order) + 1 from categories), 0))
+     on conflict (id) do nothing`,
+    [FOCUS_WORK_CATEGORY_ID, focus.name, focus.color, focus.kind],
+  );
+}
+
 /** Only for categories that have no activities yet, so a user's own additions never get clobbered. */
 async function seedDefaultActivities(tx: Tx): Promise<void> {
   const categories = await tx.query<{ id: string; name: string }>(
@@ -233,23 +248,38 @@ async function backfillCollapsedModules(tx: Tx): Promise<void> {
 }
 
 /**
- * Superseded by `segments`, but existing time_entries rows must land there
- * once — reusing the same id keeps the migration idempotent, and the fixed
- * Focus Work category id gives every migrated row somewhere to roll up.
+ * Superseded by `segments`: each old time_entries row is moved there once,
+ * under its own id, with the fixed Focus Work category so it rolls up
+ * somewhere. The old row is deleted in the same transaction, so a segment the
+ * user deletes later is not copied back at the next start.
+ *
+ * An old row with no end stays running only if nothing else is; otherwise it
+ * is closed with no time, since a second running row would stop startup.
  */
 async function migrateTimeEntriesToSegments(tx: Tx): Promise<void> {
   await tx.query(
-    `insert into segments (id, started_at, ended_at, category_id, task_id, note, source, running_lock, created_at, updated_at)
-     select t.id, t.started_at,
-            coalesce(t.ended_at, t.started_at + make_interval(mins => t.minutes)),
+    `with old as (
+       select t.*, coalesce(t.ended_at, t.started_at + make_interval(mins => t.minutes)) as ends
+         from time_entries t
+        where not exists (select 1 from segments s where s.id = t.id)
+     ), ranked as (
+       select old.*,
+              ends is null
+              and not exists (select 1 from segments s where s.ended_at is null)
+              and row_number() over (partition by ends is null order by started_at desc) = 1 as runs
+         from old
+     )
+     insert into segments (id, started_at, ended_at, category_id, task_id, note, source, running_lock, created_at, updated_at)
+     select id, started_at,
+            case when runs then null else coalesce(ends, started_at) end,
             $1,
-            t.task_id, t.note, 'timer',
-            case when t.ended_at is null then true else null end,
-            t.created_at, t.updated_at
-       from time_entries t
-      where not exists (select 1 from segments s where s.id = t.id)`,
+            task_id, note, 'timer',
+            case when runs then true else null end,
+            created_at, updated_at
+       from ranked`,
     [FOCUS_WORK_CATEGORY_ID],
   );
+  await tx.query(`delete from time_entries`);
 }
 
 /**

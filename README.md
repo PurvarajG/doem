@@ -23,7 +23,7 @@
 
 Most to-do apps let you pile twelve hours of work onto an eight-hour day and wish you luck. Doem gives every task an estimate and every day a capacity, so you can see the day is full before you agree to one more thing.
 
-- **Every day shows how full it is.** Planned time adds up as you add tasks, and a day that's overbooked says so: *Over by 3h 31m*.
+- **Every day shows how full it is.** Planned time adds up as you add tasks, your meetings count too, and a day that's overbooked says so: *Over by 3h 31m*. A day holds eight hours until you set your own number.
 - **Capture in a second, from any app.** Press Control+Option+Space, type `Call printer 20m tomorrow #project`, and the date, estimate and project fill themselves in.
 - **Commit to today.** Press `*` on the tasks that really matter and keep the rest for later.
 
@@ -45,7 +45,7 @@ Tracking time usually takes so much effort that people give up after a week. In 
 
 - **The timer lives in the menu bar.** The running task and its time are always one glance away, with an optional nudge when nothing has been tracked for a while.
 - **Find out how good your guesses are.** Tracking compares what you planned with what you spent, by day and by project, and shows your plan accuracy.
-- **End the day with a clean slate.** A two-minute wrap-up shows what got done, which estimates ran over and what's on for tomorrow.
+- **End the day with a clean slate.** A two-minute wrap-up shows what got done, which estimates ran over and what's on for tomorrow. Once a week, the weekly reset shows whether the week ahead fits.
 
 <img src="docs/media/banners/feature-tracking.png" alt="See where the hours went. Time by day and project, with plan accuracy at 38 percent.">
 
@@ -61,7 +61,7 @@ Everything has a key. `J` and `K` to move, `X` to finish, `T` for tomorrow, `F` 
 
 - **Projects as boards**, each with its own stages.
 - **Light and dark themes**, each designed separately, plus an optional Dock badge that counts today's tasks.
-- **No account, no sign-up.** Open it and start. Everything is saved on your Mac.
+- **No account, no sign-up.** Open it and start. Everything is saved on your Mac, with a copy made every day and an export of everything when you want one.
 
 ## Get started
 
@@ -86,7 +86,7 @@ If macOS instead says Doem is damaged, run `xattr -cr "/Applications/Doem.app"` 
 
 If you used the app under its earlier name, Tempo, Doem moves your existing data over on first launch.
 
-Doem keeps your data in a local database on your Mac. It contacts the internet only to check once a day for a new version (`api.github.com`), and to read your iCloud calendar if you connect one in Settings.
+Doem keeps your data in a local database on your Mac. It copies the database once a day into a `backups` folder beside it and keeps the last 7 copies. If the database ever won't open, Doem offers to put a copy back. Settings > Your data shows the folder and exports everything as one JSON file. It contacts the internet only to check once a day for a new version (`api.github.com`), and to read your iCloud calendar if you connect one in Settings.
 
 </details>
 

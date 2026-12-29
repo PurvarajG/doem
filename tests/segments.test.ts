@@ -144,6 +144,19 @@ test("editing a segment's time into an overlap with another segment is rejected"
   );
 });
 
+test("every overlap message names the time in the way", async () => {
+  const at = (h: number, m = 0) => new Date(2026, 4, 5, h, m).toISOString();
+  await db.store.addManualSegment({ startedAt: at(9), endedAt: at(10), categoryId });
+  const later = await db.store.addManualSegment({ startedAt: at(11), endedAt: at(12), categoryId });
+  const span = { startedAt: at(9, 30), endedAt: at(10, 30), categoryId };
+  const message = /already tracked from 09:00 to 10:00/;
+
+  await assert.rejects(() => db.store.addManualSegment(span), message);
+  await assert.rejects(() => db.store.fillGap(span), message);
+  await assert.rejects(() => db.store.updateSegment(later.id, { startedAt: at(9, 30) }), message);
+  assert.ok(await db.store.updateSegment(later.id, { startedAt: at(11, 30) }), "an entry is not in its own way");
+});
+
 test("recordedMinutesByTask counts finished task segments only", async () => {
   const task = await db.store.addTask({ title: "Segment totals", scheduled: "2026-03-01", minutes: 30, priority: 0 });
   await db.store.addManualSegment({

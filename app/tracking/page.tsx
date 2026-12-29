@@ -22,18 +22,16 @@ import { currentTrackingDayISO, dayWindow, shiftTrackingDay } from "@/lib/tracki
 import { BELOW_MODULES, GAPS_MODULE, MODULE_COLUMN, MODULE_TITLE } from "@/lib/tracking-modules";
 import {
   accuracyByDay,
-  minutesByDay,
   minutesByProject,
   planAccuracy,
-  plannedMinutesForProject,
-  rangeDays,
   sessionStats,
   sessionsByDay,
   sparkSeries,
   weekdayAverage,
   weekTotals,
 } from "@/lib/tracking-stats";
-import { plannedByDay, weekDays } from "@/lib/today";
+import { minutesByTask, plannedByDay, rangeDays, trackedByDay } from "@/lib/day-numbers";
+import { weekDays } from "@/lib/today";
 import { useNow } from "@/lib/useNow";
 
 type Range = "7" | "28" | "90";
@@ -52,7 +50,7 @@ function monthName(iso: string): string {
 const WEEKDAY_ONLY_DOW = new Set([1, 2, 3, 4, 5]);
 
 export default function TrackingPage() {
-  const { settings, categories, tasks, projects, gaps, segments, ready, loadSegments, loadGaps, patchSettings } =
+  const { settings, categories, tasks, timeEntries, projects, gaps, segments, ready, loadSegments, loadGaps, patchSettings } =
     useTasks();
   const now = useNow();
   const [dayISO, setDayISO] = useState<string | null>(null);
@@ -67,7 +65,10 @@ export default function TrackingPage() {
   }
 
   const rangeN = Number(range);
-  const todayISO = now && settings ? currentTrackingDayISO(now, settings.dayStartHour) : null;
+  // Totals go by the calendar day, like Today and Wrap up. The ribbon and its
+  // records go by the tracking day, which can start hours after midnight.
+  const trackingToday = now && settings ? currentTrackingDayISO(now, settings.dayStartHour) : null;
+  const todayISO = now ? toISODate(now) : null;
   const fetchDays = Math.max(rangeN, 14);
   const { segments: fetched } = useRangeSegments(
     todayISO ? rangeDays(todayISO, fetchDays)[0] : null,
@@ -92,13 +93,14 @@ export default function TrackingPage() {
     if (!now || !todayISO) return null;
     const days = rangeDays(todayISO, rangeN);
     const rangeSegs = fetched.filter((s) => toISODate(new Date(s.startedAt)) >= days[0]);
-    const tracked = minutesByDay(rangeSegs, todayISO, rangeN, now);
+    const tracked = trackedByDay(fetched, todayISO, rangeN, now);
     const { average, weekdays } = weekdayAverage(tracked, todayISO);
     const weekdaySeries = days.map((d, i) => ({ d, m: tracked[i] })).filter(({ d, m }) => {
       const [y, mo, da] = d.split("-").map(Number);
       return m > 0 && WEEKDAY_ONLY_DOW.has(new Date(y, mo - 1, da).getDay());
     }).map(({ m }) => m);
-    const accuracy = planAccuracy(tasks, rangeSegs, now);
+    const spent = minutesByTask(timeEntries, now);
+    const accuracy = planAccuracy(tasks, spent, days[0], todayISO);
     const session = sessionStats(rangeSegs, now);
     const week = weekDays(todayISO);
     const weekSegs = fetched.filter((s) => toISODate(new Date(s.startedAt)) >= week[0]);
@@ -108,7 +110,8 @@ export default function TrackingPage() {
     let insight: { projectName: string; tracked: number; planned: number } | null = null;
     let best = 0;
     for (const p of projects) {
-      const planned = plannedMinutesForProject(tasks, p.id, week[0], week[6]);
+      const planned = plannedByDay(tasks.filter((t) => t.projectId === p.id), week[6], 7, todayISO, spent)
+        .reduce((sum, m) => sum + m, 0);
       if (planned <= 0) continue;
       const done = trackedThisWeek.get(p.id) ?? 0;
       if (planned - done > best) {
@@ -119,7 +122,7 @@ export default function TrackingPage() {
     return {
       days,
       tracked,
-      planned: plannedByDay(tasks, todayISO, rangeN),
+      planned: plannedByDay(tasks, todayISO, rangeN, todayISO, spent),
       totals: weekTotals(fetched, todayISO, now),
       average,
       weekdays,
@@ -130,13 +133,13 @@ export default function TrackingPage() {
       sparks: {
         week: sparkSeries(tracked),
         average: sparkSeries(weekdaySeries),
-        accuracy: sparkSeries(accuracyByDay(tasks, rangeSegs, todayISO, rangeN, now)),
+        accuracy: sparkSeries(accuracyByDay(tasks, spent, todayISO, rangeN)),
         sessions: sparkSeries(sessionsByDay(rangeSegs, todayISO, rangeN)),
       },
     };
-  }, [fetched, now, todayISO, rangeN, tasks, projects]);
+  }, [fetched, now, todayISO, rangeN, tasks, timeEntries, projects]);
 
-  if (!now || !settings || !dayISO || !todayISO || !stats) {
+  if (!now || !settings || !dayISO || !todayISO || !trackingToday || !stats) {
     return (
       <div className="mx-auto w-full max-w-none px-8 py-8">
         <div className="h-10 w-64 rounded-tile bg-sunk" />
@@ -159,8 +162,8 @@ export default function TrackingPage() {
     );
   }
 
-  const isToday = dayISO === todayISO;
-  const dayLabel = isToday ? "Today" : fmtDate(dayISO, todayISO);
+  const isToday = dayISO === trackingToday;
+  const dayLabel = isToday ? "Today" : fmtDate(dayISO, trackingToday);
   const rangeStart = stats.days[0];
 
   const order = settings.moduleOrder.filter(
@@ -253,7 +256,7 @@ export default function TrackingPage() {
           <ByProjectCard rows={stats.rows} rightLabel={`Last ${rangeN} days`} insight={stats.insight} />
         </div>
 
-        <RecordsModule now={now} dayISO={dayISO} todayISO={todayISO} />
+        <RecordsModule now={now} dayISO={dayISO} todayISO={trackingToday} />
 
         <div className="flex items-center gap-2">
           <h2 className="text-title text-ink">{dayLabel}</h2>
@@ -278,7 +281,7 @@ export default function TrackingPage() {
               label="Next day"
               onClick={() => setDayISO(shiftTrackingDay(dayISO, 1))}
             />
-            <Button size="sm" onClick={() => setDayISO(todayISO)} disabled={isToday}>
+            <Button size="sm" onClick={() => setDayISO(trackingToday)} disabled={isToday}>
               Today
             </Button>
           </div>

@@ -15,6 +15,8 @@ export type Recurrence = {
   interval: number;
   /** Absent means "schedule". */
   from?: RecurrenceFrom;
+  /** The day of the month a monthly task belongs to, kept while a shorter month pulls its date back. */
+  day?: number;
 };
 
 export type Subtask = {
@@ -92,8 +94,12 @@ export type Task = {
   expiresOn?: string;
   /** ISO timestamp of the last stage change. */
   stageEnteredAt?: string;
+  /** ISO timestamp of the last edit, move or Keep. */
+  touchedAt?: string;
   /** Ids of linked, non-trashed blocker tasks. Hydrate always sets it. */
   blockedBy?: string[];
+  /** True when nobody gave an estimate: `minutes` is then the default used for planning. */
+  noEstimate?: boolean;
 };
 
 export type TaskInput = {
@@ -105,8 +111,11 @@ export type TaskInput = {
   scheduled: string | null;
   dueTime?: string;
   minutes: Duration;
+  /** On create only. A patch that sets `minutes` clears it. */
+  noEstimate?: boolean;
   priority: Priority;
-  recurrence?: Recurrence;
+  /** null in a patch stops the task repeating. */
+  recurrence?: Recurrence | null;
   /** null in a patch clears the column. */
   committedOn?: string | null;
   startOn?: string | null;
@@ -160,9 +169,13 @@ export type QuickTodo = {
   updatedAt: string;
 };
 
+/** Sent with time tracked on a task that is in the trash. */
+export type TrashedTask = { title: string; projectId?: string };
+
 export type TimeEntry = {
   id: string;
   taskId: string;
+  trashedTask?: TrashedTask;
   categoryId: string;
   startedAt: string;
   /** Absent while the timer is still running. */
@@ -273,6 +286,7 @@ export type Segment = {
   categoryId: string;
   activityId?: string;
   taskId?: string;
+  trashedTask?: TrashedTask;
   note?: string;
   source: SegmentSource;
   createdAt: string;
@@ -307,8 +321,15 @@ export type TrackingSettings = {
   weeklyResetDay?: number;
   claudeAwareness?: boolean;
   dateOrder?: DateOrder;
+  /** How much the user can plan per day, events included. null = not asked yet. */
+  planMinutes?: number | null;
   updatedAt: string;
 };
+
+/** The README's "eight-hour day": the planning limit until the user sets one. */
+export const PLAN_MINUTES_DEFAULT = 480;
+export const PLAN_MINUTES_MIN = 60;
+export const PLAN_MINUTES_MAX = 960;
 
 export type DockBadge = "today" | "none";
 export type DateOrder = "dmy" | "mdy";
@@ -324,6 +345,7 @@ export const SETTINGS_DEFAULTS: Required<
     | "weeklyResetDay"
     | "claudeAwareness"
     | "dateOrder"
+    | "planMinutes"
   >
 > = {
   todayCap: 3,
@@ -334,6 +356,7 @@ export const SETTINGS_DEFAULTS: Required<
   weeklyResetDay: 0,
   claudeAwareness: true,
   dateOrder: "dmy",
+  planMinutes: null,
 };
 
 export const TODAY_CAP_OPTIONS = [1, 3, 5] as const;
@@ -344,6 +367,8 @@ export type DayReview = {
   energy: DayEnergy | null;
   note: string | null;
   updatedAt: string;
+  /** Set once the weekly reset that began on this day is finished. */
+  resetDoneAt?: string;
 };
 
 export type TaskLink = { blockerId: string; blockedId: string };

@@ -65,10 +65,21 @@ describe("DesktopBridge undo shortcut", () => {
     expect(revert).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves native undo alone while an input has focus", () => {
+  it("Cmd+Z in an empty field runs the app's Undo", () => {
     setup();
     offer();
     const input = screen.getByLabelText("field");
+    input.focus();
+    const e = press({ key: "z", metaKey: true }, input);
+    expect(revert).toHaveBeenCalledTimes(1);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
+  it("leaves native undo alone while an input with text has focus", () => {
+    setup();
+    offer();
+    const input = screen.getByLabelText<HTMLInputElement>("field");
+    input.value = "half typed";
     input.focus();
     const e = press({ key: "z", metaKey: true }, input);
     expect(revert).not.toHaveBeenCalled();

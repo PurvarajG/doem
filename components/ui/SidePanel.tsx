@@ -50,6 +50,10 @@ export default function SidePanel({
       if (!isTopLayer(node)) return;
       if (event.key === "Escape") {
         event.stopPropagation();
+        // Fields in the panel save when they lose focus. Closing by mouse blurs
+        // them; Escape doesn't, so do it here or the last edit is dropped.
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && node?.contains(focused)) focused.blur();
         onClose();
         return;
       }
@@ -81,7 +85,7 @@ export default function SidePanel({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50">
+    <div data-side-panel className="fixed inset-0 z-50">
       <div
         className="absolute inset-0 bg-scrim motion-safe:transition-opacity"
         onClick={onClose}

@@ -64,15 +64,16 @@ describe("PostponeButton", () => {
     expect(mock.calls).toHaveLength(0);
   });
 
-  it("right-click opens 6 days, Next week and No date", () => {
+  it("right-click opens Tomorrow, 6 days, Next week and No date", () => {
     const { mock } = setup();
     fireEvent.contextMenu(screen.getByRole("button", { name: "Not today" }));
     const items = screen.getAllByRole("menuitem");
-    expect(items).toHaveLength(8);
-    expect(items[0]).toHaveTextContent(fmtDate("2026-11-14"));
-    expect(items[5]).toHaveTextContent(fmtDate("2026-11-19"));
-    expect(items[6]).toHaveTextContent("Next week");
-    expect(items[7]).toHaveTextContent("No date");
+    expect(items).toHaveLength(9);
+    expect(items[0]).toHaveTextContent("Tomorrow");
+    expect(items[1]).toHaveTextContent(fmtDate("2026-11-14"));
+    expect(items[6]).toHaveTextContent(fmtDate("2026-11-19"));
+    expect(items[7]).toHaveTextContent("Next week");
+    expect(items[8]).toHaveTextContent("No date");
     expect(mock.calls).toHaveLength(0);
   });
 

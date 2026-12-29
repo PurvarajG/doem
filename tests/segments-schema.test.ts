@@ -75,3 +75,44 @@ test("existing time_entries rows land in segments exactly once", async () => {
   assert.equal(segments.length, 1, "the entry lands in segments exactly once, even after a second run");
   assert.equal(segments[0].task_id, task.id);
 });
+
+test("an old time entry is copied once: a deleted segment stays deleted", async () => {
+  const task = await db.store.addTask({ title: "Legacy deleted", scheduled: "2026-01-01", minutes: 30, priority: 0 });
+  const entryId = randomUUID();
+  await db.query(
+    `insert into time_entries (id, task_id, started_at, ended_at, minutes)
+     values ($1, $2, '2025-01-01T09:00:00Z', '2025-01-01T10:00:00Z', 60)`,
+    [entryId, task.id],
+  );
+  const { backfill } = await import("../lib/migrate");
+  await db.withTransaction(backfill);
+  await db.query(`delete from segments where id = $1`, [entryId]);
+  await db.withTransaction(backfill);
+  assert.equal((await db.query(`select 1 from segments where id = $1`, [entryId])).length, 0);
+  assert.equal((await db.query(`select 1 from time_entries`)).length, 0);
+});
+
+test("an old entry with no end does not stop startup while another timer runs", async () => {
+  const task = await db.store.addTask({ title: "Legacy open", scheduled: "2026-01-01", minutes: 30, priority: 0 });
+  await db.query(`delete from segments where ended_at is null`);
+  await db.store.startTimer(task.id);
+  const open = randomUUID();
+  const minutesOnly = randomUUID();
+  await db.query(
+    `insert into time_entries (id, task_id, started_at, running_lock) values ($1, $2, '2025-02-01T09:00:00Z', true)`,
+    [open, task.id],
+  );
+  await db.query(
+    `insert into time_entries (id, task_id, started_at, minutes) values ($1, $2, '2025-02-02T09:00:00Z', 30)`,
+    [minutesOnly, task.id],
+  );
+  const { backfill } = await import("../lib/migrate");
+  await db.withTransaction(backfill);
+  const rows = await db.query<{ id: string; ended: boolean; locked: boolean | null }>(
+    `select id, ended_at is not null as ended, running_lock as locked from segments where id in ($1, $2)`,
+    [open, minutesOnly],
+  );
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.ended && r.locked === null));
+  await db.store.stopTimer();
+});

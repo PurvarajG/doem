@@ -82,8 +82,8 @@ export async function convertQuickTodo(
     const rows = await tx.query<TaskRow>(
       `insert into tasks
          (id, title, notes, project_id, stage_id, tags, scheduled, due_time, minutes,
-          priority, status, recurrence, sort_order, board_order)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,
+          priority, status, recurrence, no_estimate, sort_order, board_order)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'open',$11,$12,
          coalesce((select max(sort_order) + 1 from tasks), 0),
          coalesce((select max(board_order) + 1 from tasks where stage_id = $5), 0))
        returning *`,
@@ -99,6 +99,7 @@ export async function convertQuickTodo(
         input.minutes,
         input.priority,
         input.recurrence ? JSON.stringify(input.recurrence) : null,
+        input.noEstimate ?? false,
       ],
     );
 
