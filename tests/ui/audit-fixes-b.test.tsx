@@ -10,6 +10,11 @@ import { monthGrid, weekGrid } from "@/lib/calendar";
 import { useTasks } from "@/lib/store-context";
 import type { TaskInput } from "@/lib/types";
 import { emptyWorkspace, makeCategory, makeTask, renderWorkspace } from "./harness";
+import { fmtDate } from "@/lib/format";
+import { toISODate } from "@/lib/parse";
+
+/** A date as the app writes it today; it adds the year when that differs. */
+const label = (iso: string) => fmtDate(iso, toISODate(new Date()));
 
 const TODAY = "2026-03-10"; // Tuesday
 const span = makeTask({ title: "Ship the board", scheduled: "2026-03-09", isComplex: true, finishDate: "2026-03-11" });
@@ -23,8 +28,8 @@ const cell = (day: string) => screen.getByRole("button", { name: new RegExp(`^${
 
 describe("dragging a later day of a multi-day task", () => {
   test.each([
-    ["Wed 11 Mar", "2026-03-10", "2026-03-12", "Ship the board moved to Tue 10 Mar, ends Thu 12 Mar."],
-    ["Mon 9 Mar", "2026-03-08", "2026-03-10", "Ship the board moved to Sun 8 Mar, ends Tue 10 Mar."],
+    ["Wed 11 Mar", "2026-03-10", "2026-03-12", `Ship the board moved to ${label("2026-03-10")}, ends ${label("2026-03-12")}.`],
+    ["Mon 9 Mar", "2026-03-08", "2026-03-10", `Ship the board moved to ${label("2026-03-08")}, ends ${label("2026-03-10")}.`],
   ])("month grid, Tuesday's marker to %s", async (target, scheduled, finishDate, said) => {
     const heard: string[] = [];
     const { mock } = renderWorkspace(

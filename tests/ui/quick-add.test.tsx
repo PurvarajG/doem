@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import QuickAdd from "@/components/QuickAdd";
+import { fmtDate } from "@/lib/format";
 import { toISODate, addDays } from "@/lib/parse";
 import { useTasks } from "@/lib/store-context";
 import { emptyWorkspace, makeProject, makeTask, renderWorkspace } from "./harness";
@@ -68,7 +69,8 @@ describe("QuickAdd composer", () => {
     expect(within(document.querySelector('[data-part="live-chips"]') as HTMLElement).getByText("20m")).toBeInTheDocument();
     expect(screen.getByText("High")).toBeInTheDocument();
     expect(screen.getByText("Weekly")).toBeInTheDocument();
-    expect(screen.getByText(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/)).toBeInTheDocument();
+    const today = toISODate(new Date());
+    expect(screen.getByText(fmtDate(addDays(today, 1), today))).toBeInTheDocument();
   });
 
   test("marks the words that will leave the title, and names them for a screen reader", async () => {
@@ -166,11 +168,12 @@ describe("QuickAdd composer", () => {
 
   test("a task for another day offers an undo naming the day, and keeps focus", async () => {
     const { mock } = await setup();
-    const day = addDays(toISODate(new Date()), 3);
+    const today = toISODate(new Date());
+    const day = addDays(today, 3);
     mock.respondNext("/api/tasks", makeTask({ id: N1, scheduled: day }), "POST");
     const input = screen.getByPlaceholderText(PLACEHOLDER);
     await userEvent.type(input, "Call printer +3d{Enter}");
-    await waitFor(() => expect(screen.getByTestId("offer").textContent).toMatch(/^Added to (Mon|Tue|Wed|Thu|Fri|Sat|Sun)/));
+    await waitFor(() => expect(screen.getByTestId("offer").textContent).toBe(`Added to ${fmtDate(day, today)}`));
     expect(input).toHaveFocus();
     expect(input).toHaveValue("");
   });

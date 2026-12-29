@@ -9,6 +9,8 @@ import TaskPanel from "@/components/TaskPanel";
 import { dayRange, monthGrid, weekGrid } from "@/lib/calendar";
 import type { ExternalEvent } from "@/lib/icloud";
 import { emptyWorkspace, makeProject, makeTask, renderWorkspace } from "./harness";
+import { fmtDate } from "@/lib/format";
+import { toISODate } from "@/lib/parse";
 
 const TODAY = "2026-03-10";
 const task = makeTask({ scheduled: TODAY, title: "Ship the board" });
@@ -81,7 +83,7 @@ describe("month calendar", () => {
         body: { scheduled: "2026-03-12" },
       }),
     );
-    expect(announcements).toContain("Ship the board moved to Thu 12 Mar.");
+    expect(announcements).toContain(`Ship the board moved to ${fmtDate("2026-03-12", toISODate(new Date()))}.`);
   });
 
   test("a drop announces a readable date, never an ISO one, even across years", async () => {
@@ -419,7 +421,7 @@ describe("week calendar — drag to reschedule", () => {
         body: { scheduled: "2026-03-12" },
       }),
     );
-    expect(announcements).toContain("Ship the board moved to Thu 12 Mar.");
+    expect(announcements).toContain(`Ship the board moved to ${fmtDate("2026-03-12", toISODate(new Date()))}.`);
   });
 
   test("dropping an untimed task marker on another day's untimed chip strip reschedules it", async () => {
@@ -466,7 +468,7 @@ describe("week calendar — drag to reschedule", () => {
         body: { scheduled: "2026-03-12" },
       }),
     );
-    expect(announcements).toContain("Ship the board moved to Thu 12 Mar.");
+    expect(announcements).toContain(`Ship the board moved to ${fmtDate("2026-03-12", toISODate(new Date()))}.`);
   });
 });
 

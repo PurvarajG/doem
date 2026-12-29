@@ -4,6 +4,8 @@ import MonthGrid from "@/components/calendar/MonthGrid";
 import { monthGrid } from "@/lib/calendar";
 import type { ExternalEvent } from "@/lib/icloud";
 import { emptyWorkspace, makeProject, makeTask, renderWorkspace } from "./harness";
+import { fmtDate } from "@/lib/format";
+import { toISODate } from "@/lib/parse";
 
 const TODAY = "2026-03-10";
 const project = makeProject();
@@ -139,7 +141,7 @@ describe("month grid", () => {
         body: { scheduled: "2026-03-12" },
       }),
     );
-    expect(announcements).toContain("Ship the board moved to Thu 12 Mar.");
+    expect(announcements).toContain(`Ship the board moved to ${fmtDate("2026-03-12", toISODate(new Date()))}.`);
     expect(within(target).queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
   });
 
