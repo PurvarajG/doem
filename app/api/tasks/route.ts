@@ -12,7 +12,8 @@ export async function POST(request: Request) {
   return handle(async () => {
     const raw = await json(request);
     const { dateOrder } = await store.getTrackingSettings();
-    const { input, commit } = await toInput(raw, { dateOrder, fallback: undefined });
+    const projects = await store.listProjects();
+    const { input, commit } = await toInput(raw, { dateOrder, projects, fallback: undefined });
     const task = await store.addTask(input);
     if (!commit) return task;
 

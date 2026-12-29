@@ -174,8 +174,11 @@ test("a populated v0.1.3 fixture migrates twice without losing a row", async () 
     dbMod.resetDriverForTests();
     await dbMod.query(`select 1`);
 
-    const untouched = ["projects", "time_entries", "segments", "quick_todos"];
+    // Old time entries move into segments and leave their table; the segment count must not move.
+    assert.equal(await count("time_entries"), 0, "old time entries are copied, then removed");
+    const untouched = ["projects", "segments", "quick_todos"];
     for (const [table, before] of Object.entries(counts)) {
+      if (table === "time_entries") continue;
       const now = await count(table);
       if (untouched.includes(table)) assert.equal(now, before, `${table} row count is unchanged`);
       else assert.ok(now >= before, `${table} lost rows: ${before} -> ${now}`);
@@ -261,7 +264,7 @@ test("v2 schema and quick-list migration on the v0.1.3 fixture are additive and 
     const cols = await dbMod.query<{ column_name: string }>(
       `select column_name from information_schema.columns where table_name = 'tasks'`,
     );
-    for (const c of ["committed_on", "start_on", "expires_on", "stage_entered_at"]) {
+    for (const c of ["committed_on", "start_on", "expires_on", "stage_entered_at", "touched_at"]) {
       assert.ok(cols.some((r) => r.column_name === c), `tasks.${c} exists`);
     }
     assert.equal(await count("task_links"), 0);

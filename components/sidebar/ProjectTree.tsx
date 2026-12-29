@@ -190,7 +190,7 @@ export default function ProjectTree() {
     if (trimmed) void addStage(projectId, { name: trimmed, kind: "backlog" });
   }
 
-  /** Drop handlers for a folder header, or for the Projects label (folderId ""). */
+  /** Drop handlers for a whole folder, or for the Projects label (folderId ""). */
   function dropZone(folderId: string) {
     return {
       onDragOver: (e: React.DragEvent) => {
@@ -199,7 +199,11 @@ export default function ProjectTree() {
         e.dataTransfer.dropEffect = "move";
         setDropTarget(folderId);
       },
-      onDragLeave: () => setDropTarget((t) => (t === folderId ? null : t)),
+      onDragLeave: (e: React.DragEvent) => {
+        // Moving onto something inside is not leaving.
+        if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+        setDropTarget((t) => (t === folderId ? null : t));
+      },
       onDrop: (e: React.DragEvent) => {
         const projectId = e.dataTransfer.getData(DRAG_TYPE);
         setDropTarget(null);
@@ -320,8 +324,8 @@ export default function ProjectTree() {
                   }
                 }}
                 onBlur={() => createStage(p.id)}
-                placeholder="List name"
-                aria-label="List name"
+                placeholder="Column name"
+                aria-label="Column name"
                 className={`${FIELD} h-9 text-body`}
               />
             ) : (
@@ -331,7 +335,7 @@ export default function ProjectTree() {
                 className={`${MUTED_ROW} h-9 text-body`}
               >
                 <Icon name="plus" size={16} />
-                <span>Add list</span>
+                <span>Add column</span>
               </button>
             )}
           </div>
@@ -344,12 +348,13 @@ export default function ProjectTree() {
     const inside = visible.filter((p) => filedIn(p) === f.id);
     const isCollapsed = collapsedFolders.has(f.id);
     return (
-      <div key={f.id} className="flex flex-col gap-0.5">
-        <div
-          {...dropZone(f.id)}
-          data-part="folder-row"
-          className={`no-drag group relative flex items-center rounded-row ${dropTarget === f.id ? DROP_ON : ""}`}
-        >
+      <div
+        key={f.id}
+        {...dropZone(f.id)}
+        data-part="folder"
+        className={`flex flex-col gap-0.5 rounded-row ${dropTarget === f.id ? DROP_ON : ""}`}
+      >
+        <div data-part="folder-row" className="no-drag group relative flex items-center">
           {renaming?.id === f.id ? (
             <input
               autoFocus

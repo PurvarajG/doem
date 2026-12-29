@@ -60,9 +60,12 @@ describe("GapRulesSection", () => {
     const { mock } = await setup();
     const input = screen.getByLabelText("Shortest gap");
     fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.blur(input);
     fireEvent.change(input, { target: { value: "-5" } });
+    fireEvent.blur(input);
     expect(patches(mock).length).toBe(0);
     fireEvent.change(input, { target: { value: "20" } });
+    fireEvent.blur(input);
     await waitFor(() => expect(patches(mock).length).toBe(1));
     expect(patches(mock)[0].body).toEqual({ minGapMinutes: 20 });
   });

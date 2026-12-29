@@ -1,11 +1,13 @@
 "use client";
 
 import { useTasks } from "@/lib/store-context";
-import { fmt, fmtDate, fmtRange, fmtTime } from "@/lib/format";
+import { fmt, fmtDate, fmtEstimate, fmtRange, fmtTime } from "@/lib/format";
 import { isHiddenUntil } from "@/lib/next";
+import { toISODate } from "@/lib/parse";
 import { isOverdue } from "@/lib/summary";
 import type { ProjectStage, StageKind, Task } from "@/lib/types";
 import { hasTextSelection } from "@/lib/selection";
+import { useNow } from "@/lib/useNow";
 import TimerButton from "../TimerButton";
 import Icon from "../ui/Icon";
 import Menu from "../ui/Menu";
@@ -38,9 +40,14 @@ export default function Card({
 }) {
   const { openTask, running, recordedMinutes } = useTasks();
 
+  const now = useNow();
+
   const done = task.status === "done";
   const isRunning = running?.taskId === task.id;
-  const recorded = recordedMinutes(task.id);
+  // recordedMinutes holds stopped entries only, so the running card adds its own timer.
+  const live =
+    isRunning && now ? Math.max(0, Math.floor((now.getTime() - new Date(running.startedAt).getTime()) / 60_000)) : 0;
+  const recorded = recordedMinutes(task.id) + live;
   const hidden = !done && isHiddenUntil(task, todayISO);
   const carried = !done && task.status === "open" && isOverdue(task, todayISO);
   const doneSubtasks = task.subtasks.filter((s) => s.done).length;
@@ -58,7 +65,7 @@ export default function Card({
 
   let doneText = "Done";
   if (done && task.completedAt) {
-    const day = task.completedAt.slice(0, 10);
+    const day = toISODate(new Date(task.completedAt));
     doneText = day === todayISO ? "Done today" : `Done ${fmtDate(day, todayISO)}`;
   }
 
@@ -167,11 +174,11 @@ export default function Card({
         <span>
           {isRunning ? (
             <>
-              Tracked <b className="font-mono font-medium text-ink-2">{fmt(recorded)}</b> of {fmt(task.minutes)}
+              Tracked <b className="font-mono font-medium text-ink-2">{fmt(recorded)}</b> of {fmtEstimate(task)}
             </>
           ) : (
             <>
-              Estimate <b className="font-mono font-medium text-ink-2">{fmt(task.minutes)}</b>
+              Estimate <b className="font-mono font-medium text-ink-2">{fmtEstimate(task)}</b>
             </>
           )}
         </span>

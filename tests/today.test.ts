@@ -9,11 +9,9 @@ import {
   isPastWrap,
   isPlanned,
   layoutToday,
-  plannedByDay,
-  trackedByDay,
   weekDays,
 } from "../lib/today";
-import { DAY_END_HOUR, type Task, type TimeEntry } from "../lib/types";
+import { DAY_END_HOUR, type Task } from "../lib/types";
 
 const NOW = new Date(2026, 10, 12, 10, 0, 0); // Thu 2026-11-12 10:00 local
 const TODAY = "2026-11-12";
@@ -37,20 +35,6 @@ function mk(over: Partial<Task> = {}): Task {
     subtasks: [],
     ...over,
   } as Task;
-}
-
-function entry(startedAt: Date, minutes?: number, ended = true): TimeEntry {
-  seq += 1;
-  return {
-    id: `e${seq}`,
-    taskId: "x",
-    categoryId: "c",
-    startedAt: startedAt.toISOString(),
-    endedAt: ended ? startedAt.toISOString() : undefined,
-    minutes,
-    createdAt: "",
-    updatedAt: "",
-  };
 }
 
 test("planned vs carried split", () => {
@@ -138,7 +122,7 @@ test("capacity with settings", () => {
   const c = capacity([planned, committed, carried], TODAY, NOW, { wakingEndHour: 18 });
   assert.equal(c.endHour, 18);
   assert.equal(c.endLabel, "18:00");
-  assert.equal(c.minutesLeft, 480);
+  assert.equal(c.roomMinutes, 480);
   assert.equal(c.plannedMinutes, 90);
   assert.equal(c.committedMinutes, 30);
   assert.equal(c.freeMinutes, 390);
@@ -147,52 +131,52 @@ test("capacity with settings", () => {
 });
 
 test("capacity falls back to DAY_END_HOUR", () => {
-  const c = capacity([], TODAY, NOW, null);
+  const c = capacity([], TODAY, new Date(2026, 10, 12, 20, 0), null);
   assert.equal(c.endHour, DAY_END_HOUR);
-  assert.equal(c.minutesLeft, (DAY_END_HOUR - 10) * 60);
+  assert.equal(c.roomMinutes, (DAY_END_HOUR - 20) * 60);
 });
 
 test("day done after end hour", () => {
   const late = new Date(2026, 10, 12, 18, 30);
   const c = capacity([mk()], TODAY, late, { wakingEndHour: 18 });
   assert.equal(c.dayDone, true);
-  assert.equal(c.minutesLeft, 0);
+  assert.equal(c.roomMinutes, 0);
   assert.equal(c.over, false);
-  assert.equal(headline(1, c), "Day's done.");
+  assert.equal(headline(c), "Day's done.");
 });
 
 test("over capacity states the fact", () => {
-  const c = capacity([mk({ minutes: 300 })], TODAY, NOW, { wakingEndHour: 12 });
+  const c = capacity([mk({ minutes: 200 }), mk({ minutes: 100 })], TODAY, NOW, { wakingEndHour: 12 });
   assert.equal(c.over, true);
   assert.equal(c.freeMinutes, 0);
-  assert.equal(headline(2, c), "Two tasks left, over by 3h before 12:00.");
+  assert.equal(headline(c), "Two tasks left, over by 3h before 12:00.");
 });
 
 test("headline wording", () => {
-  const c = capacity([mk({ minutes: 60 })], TODAY, NOW, { wakingEndHour: 18 });
-  assert.equal(headline(0, c), "Nothing left for today.");
-  assert.equal(headline(1, c), "One task left, and 7h still free before 18:00.");
-  assert.equal(headline(10, c), "Ten tasks left, and 7h still free before 18:00.");
-  assert.equal(headline(11, c), "11 tasks left, and 7h still free before 18:00.");
+  const say = (n: number, carried = 0) =>
+    headline(capacity(Array.from({ length: n }, () => mk({ minutes: 60 / n })), TODAY, NOW, { wakingEndHour: 18 }), carried);
+  assert.equal(say(0), "Nothing left for today.");
+  assert.equal(say(1), "One task left, and 7h still free before 18:00.");
+  assert.equal(say(10), "Ten tasks left, and 7h still free before 18:00.");
+  assert.equal(say(12), "12 tasks left, and 7h still free before 18:00.");
+  assert.equal(say(1, 4), "One task left, and 7h still free before 18:00. 4 carried over.");
+  assert.equal(say(0, 1), "Nothing left for today. 1 carried over.");
 });
 
-test("plannedByDay and trackedByDay align, oldest first", () => {
-  const tasks = [
-    mk({ scheduled: "2026-11-12", minutes: 30 }),
-    mk({ scheduled: "2026-11-12", minutes: 15, status: "done" }),
-    mk({ scheduled: "2026-11-10", minutes: 60 }),
-    mk({ scheduled: "2026-11-12", minutes: 99, status: "trashed" }),
-    mk({ scheduled: null, minutes: 99 }),
-  ];
-  assert.deepEqual(plannedByDay(tasks, TODAY, 4), [0, 60, 0, 45]);
-  const entries = [
-    entry(new Date(2026, 10, 12, 9, 0), 20),
-    entry(new Date(2026, 10, 12, 23, 30), 10),
-    entry(new Date(2026, 10, 10, 9, 0), 5),
-    entry(new Date(2026, 10, 11, 9, 0), undefined, false),
-  ];
-  assert.deepEqual(trackedByDay(entries, TODAY, 4), [0, 5, 0, 30]);
-  assert.equal(plannedByDay(tasks, TODAY, 7).length, 7);
+test("the headline counts the tasks its free time is based on", () => {
+  const pulled = mk({ scheduled: "2026-11-09", committedOn: TODAY, minutes: 30 });
+  const tasks = [mk({ minutes: 60 }), pulled, mk({ scheduled: "2026-11-10", minutes: 90 })];
+  const c = capacity(tasks, TODAY, NOW, { wakingEndHour: 18 });
+  assert.deepEqual([c.taskCount, c.plannedMinutes], [2, 90]);
+});
+
+test("when the planning limit is what fills up, the headline names it, not the clock", () => {
+  const free = capacity([mk({ minutes: 60 })], TODAY, NOW, { wakingEndHour: 23 });
+  assert.equal(free.freeMinutes, 420);
+  assert.equal(headline(free), "One task left, and 7h still free in your 8h day.");
+  const over = capacity([mk({ minutes: 400 })], TODAY, NOW, { wakingEndHour: 23, planMinutes: 360 });
+  assert.equal(over.over, true);
+  assert.equal(headline(over), "One task left, over your 6h day by 40m.");
 });
 
 test("weekDays on a Sunday and a Monday", () => {

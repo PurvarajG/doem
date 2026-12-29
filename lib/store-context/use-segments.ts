@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import type { Activity, ActivityInput, Category, CategoryInput, Gap, Segment } from "../types";
+import { useCallback, useMemo, useRef, useState } from "react";
+import type { Activity, ActivityInput, Category, CategoryInput, Gap, Segment, SegmentSource } from "../types";
 import { request, RequestFailed } from "./request";
 
 export type SegmentInput = {
@@ -10,6 +10,12 @@ export type SegmentInput = {
   activityId?: string;
   taskId?: string;
   note?: string;
+};
+
+/** A deleted entry as Undo sends it back. A task's time entry knows no source of its own. */
+export type DeletedSegment = Pick<Segment, "id" | "startedAt" | "categoryId" | "activityId" | "taskId" | "note"> & {
+  endedAt: string;
+  source?: SegmentSource;
 };
 
 /** Set when a start/switch was refused because something else is already being timed. */
@@ -31,11 +37,14 @@ export type SegmentsApi = {
   /** Minutes recorded for a category among the currently loaded segments — stopped/manual/backfilled only. */
   recordedMinutesForCategory: (categoryId: string) => number;
   loadSegments: (fromISO: string, toISO: string) => Promise<void>;
+  /** Re-reads what is running, and the loaded range, after a task's timer changed them. */
+  syncRunning: () => Promise<void>;
   loadGaps: (dayISO: string) => Promise<void>;
   startSegment: (input: SegmentInput) => Promise<void>;
   /** Stops whatever is running and starts `input` in one server-side step. */
   switchSegment: (input: SegmentInput) => Promise<void>;
-  stopSegment: () => Promise<void>;
+  /** The stopped segment, or null when nothing was stopped. */
+  stopSegment: () => Promise<Segment | null>;
   addManualSegment: (input: SegmentInput & { startedAt: string; endedAt: string }) => Promise<void>;
   fillGap: (input: {
     startedAt: string;
@@ -45,7 +54,7 @@ export type SegmentsApi = {
     activityId?: string;
     taskId?: string;
     note?: string;
-  }) => Promise<boolean>;
+  }) => Promise<Segment | null>;
   patchSegment: (
     id: string,
     patch: Partial<{
@@ -56,8 +65,13 @@ export type SegmentsApi = {
       taskId: string;
       note: string;
     }>,
-  ) => Promise<void>;
-  deleteSegment: (id: string) => Promise<void>;
+  ) => Promise<boolean>;
+  /** Applies a note confirmed by the time-entry endpoint. */
+  confirmTimeNote: (id: string, note: string) => void;
+  /** False when the delete failed and was rolled back. */
+  deleteSegment: (id: string) => Promise<boolean>;
+  /** Puts a deleted entry back under its own id, for Undo. */
+  restoreSegment: (segment: DeletedSegment) => Promise<void>;
   /** Splits a segment at `at`; both halves replace it locally. Null when the server refused. */
   splitSegmentAt: (id: string, at: string) => Promise<{ before: Segment; after: Segment } | null>;
   addCategory: (input: CategoryInput) => Promise<void>;
@@ -74,12 +88,23 @@ export type SegmentsApi = {
 };
 
 export function useSegments(onError: (message: string) => void): SegmentsApi {
-  const [segments, setSegments] = useState<Segment[]>([]);
+  const [segments, setSegmentsState] = useState<Segment[]>([]);
+  const segmentsRef = useRef<Segment[]>([]);
+  const setSegments = useCallback<SegmentsApi["setSegments"]>((action) => {
+    const next = typeof action === "function" ? action(segmentsRef.current) : action;
+    segmentsRef.current = next;
+    setSegmentsState(next);
+  }, []);
+  const pendingNotes = useRef(new Map<string, { base: string | undefined; attempts: { value: string; state: "pending" | "saved" | "failed"; superseded?: boolean }[] }>());
   const [runningSegment, setRunningSegment] = useState<Segment | null>(null);
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [segmentConflict, setSegmentConflict] = useState<SegmentConflictState | null>(null);
+  /** The range `segments` was last asked for, so Undo never files an entry under another day. */
+  const rangeRef = useRef<{ from: string; to: string } | null>(null);
+  /** Only the newest read is applied, so a slow one cannot bring back a stopped timer. */
+  const readTurn = useRef(0);
 
   /** Stopped, manual, and backfilled segments only — the live one is shown separately. */
   const totals = useMemo(() => {
@@ -101,18 +126,36 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
 
   const loadSegments = useCallback(
     async (fromISO: string, toISO: string) => {
+      rangeRef.current = { from: fromISO, to: toISO };
+      const turn = ++readTurn.current;
       try {
         const { segments: loaded, running } = await request<{ segments: Segment[]; running: Segment | null }>(
           `/api/segments?from=${encodeURIComponent(fromISO)}&to=${encodeURIComponent(toISO)}`,
         );
+        if (turn !== readTurn.current) return;
         setSegments(loaded);
         setRunningSegment(running);
       } catch (error) {
         onError((error as Error).message);
       }
     },
-    [onError],
+    [onError, setSegments],
   );
+
+  const syncRunning = useCallback(async () => {
+    const range = rangeRef.current;
+    if (range) return loadSegments(range.from, range.to);
+    const turn = ++readTurn.current;
+    try {
+      const now = new Date().toISOString();
+      const read = await request<{ running: Segment | null }>(
+        `/api/segments?from=${encodeURIComponent(now)}&to=${encodeURIComponent(now)}`,
+      );
+      if (turn === readTurn.current) setRunningSegment(read.running ?? null);
+    } catch {
+      // The next start, stop or reload catches up.
+    }
+  }, [loadSegments]);
 
   const loadGaps = useCallback(
     async (dayISO: string) => {
@@ -143,7 +186,7 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
         onError((error as Error).message);
       }
     },
-    [onError],
+    [onError, setSegments],
   );
 
   const switchSegment = useCallback(
@@ -160,20 +203,21 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
         onError((error as Error).message);
       }
     },
-    [onError],
+    [onError, setSegments],
   );
 
   const stopSegment = useCallback(async () => {
     try {
       const stopped = await request<Segment | { stopped: null }>("/api/segments/stop", { method: "POST" });
       setRunningSegment(null);
-      if ("id" in stopped) {
-        setSegments((prev) => prev.map((s) => (s.id === stopped.id ? stopped : s)));
-      }
+      if (!("id" in stopped)) return null;
+      setSegments((prev) => prev.map((s) => (s.id === stopped.id ? stopped : s)));
+      return stopped;
     } catch (error) {
       onError((error as Error).message);
+      return null;
     }
-  }, [onError]);
+  }, [onError, setSegments]);
 
   const addManualSegment = useCallback<SegmentsApi["addManualSegment"]>(
     async (input) => {
@@ -187,7 +231,7 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
         onError((error as Error).message);
       }
     },
-    [onError],
+    [onError, setSegments],
   );
 
   const fillGap = useCallback<SegmentsApi["fillGap"]>(
@@ -201,35 +245,77 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
         setGaps((prev) =>
           prev.filter((g) => !(g.startedAt === input.startedAt && g.endedAt === input.endedAt)),
         );
-        return true;
+        return segment;
       } catch (error) {
         onError((error as Error).message);
-        return false;
+        return null;
       }
     },
-    [onError],
+    [onError, setSegments],
   );
 
   const patchSegment = useCallback<SegmentsApi["patchSegment"]>(
     async (id, patch) => {
-      let before: Segment[] = [];
-      setSegments((prev) => {
-        before = prev;
-        return prev.map((s) => (s.id === id ? { ...s, ...patch } : s));
-      });
+      let before: Segment | undefined;
+      const attempt: { value: string; state: "pending" | "saved" | "failed"; superseded?: boolean } | undefined = patch.note === undefined ? undefined : { value: patch.note, state: "pending" };
+      setSegments((prev) => prev.map((s) => {
+        if (s.id !== id) return s;
+        before = s;
+        if (attempt) {
+          let group = pendingNotes.current.get(id);
+          if (!group) {
+            group = { base: s.note, attempts: [] };
+            pendingNotes.current.set(id, group);
+          }
+          group.attempts.push(attempt);
+        }
+        return { ...s, ...patch };
+      }));
       try {
         const saved = await request<Segment>(`/api/segments/${id}`, {
           method: "PATCH",
           body: JSON.stringify(patch),
         });
-        setSegments((prev) => prev.map((s) => (s.id === id ? saved : s)));
+        if (attempt) attempt.state = "saved";
+        setSegments((prev) => prev.map((s) => {
+          if (s.id !== id) return s;
+          const next = { ...s };
+          for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
+            if (s[key] === patch[key]) Object.assign(next, { [key]: saved[key] });
+          }
+          return next;
+        }));
+        const group = pendingNotes.current.get(id);
+        if (group && group.attempts.every((a) => a.state !== "pending")) pendingNotes.current.delete(id);
+        return true;
       } catch (error) {
-        setSegments(before);
+        if (attempt) attempt.state = "failed";
+        const group = pendingNotes.current.get(id);
+        const fallback = group?.attempts.filter((a) => a.state !== "failed" && !a.superseded).at(-1)?.value ?? group?.base;
+        setSegments((prev) => prev.map((s) => {
+          if (s.id !== id || !before) return s;
+          const next = { ...s };
+          for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
+            if (s[key] === patch[key]) Object.assign(next, { [key]: key === "note" && group ? fallback : before[key] });
+          }
+          return next;
+        }));
+        if (group && group.attempts.every((a) => a.state !== "pending")) pendingNotes.current.delete(id);
         onError((error as Error).message);
+        return false;
       }
     },
-    [onError],
+    [onError, setSegments],
   );
+
+  const confirmTimeNote = useCallback((id: string, note: string) => {
+    const group = pendingNotes.current.get(id);
+    if (group) {
+      group.base = note || undefined;
+      for (const attempt of group.attempts) attempt.superseded = true;
+    }
+    setSegments((prev) => prev.map((s) => s.id === id ? { ...s, note: note || undefined } : s));
+  }, [setSegments]);
 
   const deleteSegment = useCallback(
     async (id: string) => {
@@ -240,12 +326,38 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
       });
       try {
         await request(`/api/segments/${id}`, { method: "DELETE" });
+        return true;
       } catch (error) {
         setSegments(before);
         onError((error as Error).message);
+        return false;
       }
     },
-    [onError],
+    [onError, setSegments],
+  );
+
+  const restoreSegment = useCallback<SegmentsApi["restoreSegment"]>(
+    async ({ id, startedAt, endedAt, categoryId, activityId, taskId, note, source }) => {
+      try {
+        const restored = await request<Segment>(`/api/segments/${id}`, {
+          method: "PUT",
+          body: JSON.stringify({ startedAt, endedAt, categoryId, activityId, taskId, note, source }),
+        });
+        const range = rangeRef.current;
+        const inRange =
+          range !== null &&
+          Date.parse(restored.startedAt) < Date.parse(range.to) &&
+          Date.parse(restored.endedAt ?? endedAt) > Date.parse(range.from);
+        setSegments((prev) => {
+          // A task's entry deleted elsewhere can still be listed here, as it was.
+          const without = prev.filter((s) => s.id !== id);
+          return inRange ? [restored, ...without] : without;
+        });
+      } catch (error) {
+        onError((error as Error).message);
+      }
+    },
+    [onError, setSegments],
   );
 
   const splitSegmentAt = useCallback<SegmentsApi["splitSegmentAt"]>(
@@ -269,7 +381,7 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
         return null;
       }
     },
-    [onError],
+    [onError, setSegments],
   );
 
   const addCategory = useCallback(
@@ -432,6 +544,7 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
     dismissSegmentConflict: useCallback(() => setSegmentConflict(null), []),
     recordedMinutesForCategory,
     loadSegments,
+    syncRunning,
     loadGaps,
     startSegment,
     switchSegment,
@@ -439,7 +552,9 @@ export function useSegments(onError: (message: string) => void): SegmentsApi {
     addManualSegment,
     fillGap,
     patchSegment,
+    confirmTimeNote,
     deleteSegment,
+    restoreSegment,
     splitSegmentAt,
     addCategory,
     patchCategory,

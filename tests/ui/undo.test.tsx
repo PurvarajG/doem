@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTasks } from "@/lib/store-context";
@@ -26,12 +26,29 @@ function Probe() {
   );
 }
 
+/** Moves a project from its own effect. A child's effects run before its provider's, so this
+ *  happens with the projects there and none of the store's effects run for them yet. */
+function MoveAtOnce({ id, folderId }: { id: string; folderId: string }) {
+  const { projects, updateProject } = useTasks();
+  const moved = useRef(false);
+  useEffect(() => {
+    if (moved.current || projects.length === 0) return;
+    moved.current = true;
+    void updateProject(id, { folderId });
+  });
+  return null;
+}
+
 function setup(overrides: Partial<Task> = {}) {
   const task = makeTask({ id: ID, projectId: project.id, stageId: stages[0].id, boardOrder: 2, ...overrides });
   const r = renderWorkspace(<Probe />, emptyWorkspace({ tasks: [task], projects: [project], stages }));
   return { ...r, task };
 }
-const ready = () => waitFor(() => expect(screen.getByTestId("state").textContent).not.toBe("gone"));
+// The page is drawn one step before its effects run; let them run before acting.
+const ready = async () => {
+  await waitFor(() => expect(screen.getByTestId("state").textContent).not.toBe("gone"));
+  await act(async () => {});
+};
 const offer = () => screen.getByTestId("offer").textContent;
 const mutating = (m: { calls: { url: string; method: string }[] }) =>
   m.calls.map((c) => `${c.method} ${c.url}`);
@@ -56,7 +73,7 @@ describe("undo", () => {
     });
     mock.respondWith(`/api/tasks/${ID}/reopen`, task);
     await act(async () => api.completeTask(ID));
-    expect(offer()).toBe("Marked done");
+    expect(offer()).toBe("Marked “Write the plan” done");
     expect(screen.getByTestId("count").textContent).toBe("2");
     await act(async () => api.undo());
     expect(mutating(mock)).toEqual([
@@ -86,7 +103,7 @@ describe("undo", () => {
     await ready();
     mock.respondWith(`/api/tasks/${ID}/restore`, task);
     await act(async () => api.trashTask(ID));
-    expect(offer()).toBe("Moved to trash");
+    expect(offer()).toBe("Moved “Write the plan” to trash");
     expect(screen.getByTestId("state").textContent).toBe("gone");
     await act(async () => api.undo());
     expect(mutating(mock)).toEqual([`DELETE /api/tasks/${ID}`, `POST /api/tasks/${ID}/restore`]);
@@ -126,6 +143,18 @@ describe("undo", () => {
     expect(mock.calls[0]).toMatchObject({ method: "PATCH", url: `/api/tasks/${ID}`, body: { scheduled: today } });
   });
 
+  it("undoing a date change puts the commitment back in the same request", async () => {
+    const { mock, task } = setup({ scheduled: "2026-03-01", committedOn: "2026-03-01" });
+    await ready();
+    mock.respondNext(`/api/tasks/${ID}`, { ...task, scheduled: "2099-01-02", committedOn: undefined }, "PATCH");
+    await act(async () => api.patchTask(ID, { scheduled: "2099-01-02" }));
+    mock.calls.length = 0;
+    await act(async () => api.undo());
+    expect(mock.calls).toEqual([
+      { url: `/api/tasks/${ID}`, method: "PATCH", body: { scheduled: "2026-03-01", committedOn: "2026-03-01" } },
+    ]);
+  });
+
   it("patch without a date change offers nothing", async () => {
     setup();
     await ready();
@@ -146,6 +175,28 @@ describe("undo", () => {
       url: `/api/tasks/${ID}/move`,
       body: { stageId: stages[0].id, index: 2 },
     });
+  });
+
+  it("moving a project offers Undo even before the store's effects have run", async () => {
+    const createdAt = "2026-03-01T09:00:00.000Z";
+    const folders = [
+      { id: "f1", name: "Work", sortOrder: 0, createdAt },
+      { id: "f2", name: "Home", sortOrder: 1, createdAt },
+    ];
+    const { mock } = renderWorkspace(
+      <>
+        <Probe />
+        <MoveAtOnce id={project.id} folderId="f2" />
+      </>,
+      emptyWorkspace({ projects: [{ ...project, folderId: "f1" }], folders }),
+    );
+    await waitFor(() => expect(offer()).toMatch(/^Moved “Website” to /));
+    await act(async () => api.undo());
+    const url = `/api/projects/${project.id}`;
+    expect(mock.calls).toEqual([
+      { url, method: "PATCH", body: { folderId: "f2" } },
+      { url, method: "PATCH", body: { folderId: "f1" } },
+    ]);
   });
 
   it("a second offer replaces the first, and the offer expires after 6s", async () => {
@@ -194,5 +245,30 @@ describe("undo", () => {
       await Promise.all([api.undo(), api.undo()]);
     });
     expect(mock.calls).toHaveLength(1);
+  });
+
+  it("two tasks finished in a row share one undo", async () => {
+    const other = makeTask({ id: COPY, title: "Second task" });
+    const first = makeTask({ id: ID, title: "First task" });
+    const { mock } = renderWorkspace(<Probe />, emptyWorkspace({ tasks: [first, other] }));
+    await ready();
+    for (const t of [first, other]) {
+      mock.respondNext(`/api/tasks/${t.id}/complete`, { task: { ...t, status: "done" }, next: null }, "POST");
+      await act(async () => api.completeTask(t.id));
+    }
+    expect(offer()).toBe("Marked 2 tasks done");
+    mock.calls.length = 0;
+    await act(async () => api.undo());
+    expect(mutating(mock)).toEqual([`POST /api/tasks/${COPY}/reopen`, `POST /api/tasks/${ID}/reopen`]);
+    expect(offer()).toBe("none");
+  });
+
+  it("a different action in between starts a new undo", async () => {
+    const { mock, task } = setup();
+    await ready();
+    mock.respondNext("/complete", { task: { ...task, status: "done" }, next: null }, "POST");
+    await act(async () => api.completeTask(ID));
+    await act(async () => api.trashTask(ID));
+    expect(offer()).toBe("Moved “Write the plan” to trash");
   });
 });

@@ -47,6 +47,25 @@ describe("Kpi", () => {
   });
 });
 
+describe("Kpi when there is little room", () => {
+  test("in a short window the foot has its own line until the tile is wide", () => {
+    const { container } = render(<Kpi label="This week" value="32h 31m" foot={{ label: "vs last week", value: "+30h 34m" }} />);
+    expect(container.firstElementChild).toHaveClass("@container", "short:flex-wrap");
+    const foot = screen.getByTestId("kpi-foot");
+    expect(foot).toHaveClass("w-full", "short:@sm:w-auto", "short:@sm:flex-1");
+    // Beside the value, its label is the first thing to be cut, never a number.
+    expect(screen.getByText("vs last week")).toHaveClass("min-w-0", "truncate");
+    expect(screen.getByText("+30h 34m")).toHaveClass("shrink-0");
+  });
+
+  test("the value drops under its label, and the visual shrinks, before the value is cut", () => {
+    render(<Kpi label="Plan accuracy" value="No estimates" visual={<svg data-testid="vis" />} />);
+    const list = screen.getByRole("term").parentElement!;
+    expect(list).toHaveClass("shrink-0", "short:shrink", "short:flex-wrap");
+    expect(screen.getByTestId("vis").parentElement).toHaveClass("min-w-0", "overflow-hidden");
+  });
+});
+
 describe("Kpi mockup form", () => {
   test("root carries data-part kpi: hairline ring, no shadow, clipped", () => {
     const { container } = render(<Kpi label="Done" value="4" />);

@@ -63,6 +63,20 @@ test("required text can't be whitespace, and durations have bounds", () => {
   assert.equal(v.minutes(90, "minutes"), 90);
 });
 
+test("text over its limit is refused, never cut", () => {
+  assert.equal(v.nonEmpty(` ${"x".repeat(500)} `, "Title", 500).length, 500);
+  assert.throws(() => v.nonEmpty("x".repeat(1204), "A task", 1000), {
+    message: "A task can be up to 1,000 characters. This has 1,204",
+  });
+  assert.throws(() => v.optionalStr("x".repeat(501), "note", 500), {
+    message: /^Note can be up to 500 characters. This has 501$/,
+  });
+  assert.equal(v.optionalStr("x".repeat(500), "note", 500)?.length, 500);
+  for (const empty of ["", null, undefined]) assert.equal(v.optionalStr(empty, "note", 500), undefined);
+  assert.equal(v.text("", "A description", 500), "");
+  assert.throws(() => v.text(undefined, "A description", 500), v.Invalid);
+});
+
 test("estimates have no upper bound — a task can be its own miniproject", () => {
   assert.equal(v.duration(45, "minutes"), 45);
   assert.equal(v.duration(60 * 24 * 30, "minutes"), 43_200);
@@ -114,6 +128,14 @@ test("recurrence validates freq, interval and from", () => {
   assert.throws(() => v.recurrence({ freq: "daily", from: "never" }, "recurrence"), v.Invalid);
   assert.throws(() => v.recurrence("daily", "recurrence"), v.Invalid);
   assert.throws(() => v.recurrence(null, "recurrence"), v.Invalid);
+  assert.deepEqual(v.recurrence({ freq: "monthly", day: 31 }, "recurrence"), {
+    freq: "monthly",
+    interval: 1,
+    day: 31,
+  });
+  for (const day of [0, 32, 1.5, "31", null]) {
+    assert.throws(() => v.recurrence({ freq: "monthly", day }, "recurrence"), v.Invalid, String(day));
+  }
 });
 
 test("energy is null or 1 to 3", () => {

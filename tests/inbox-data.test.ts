@@ -61,6 +61,7 @@ test("inboxStats", () => {
   const tasks = [
     task({ ago: 12, minutes: 0 }),
     task({ ago: 0, minutes: 30 }),
+    task({ ago: 0, minutes: 30, noEstimate: true }),
     task({ ago: 3, minutes: 45 }),
     task({ ago: 2, startOn: addDays(today, 3) }),
     task({ ago: 9, status: "done", completedAt: at(0) }),
@@ -69,16 +70,16 @@ test("inboxStats", () => {
     task({ ago: 1, scheduled: today }),
   ];
   const s = inboxStats(tasks, today);
-  assert.equal(s.count, 3);
-  assert.equal(s.addedThisWeek, 2);
+  assert.equal(s.count, 4);
+  assert.equal(s.addedThisWeek, 3);
   assert.equal(s.oldestDays, 12);
   assert.equal(s.oldestSince, addDays(today, -12));
-  assert.equal(s.estimatedMinutes, 75);
-  assert.equal(s.noEstimate, 1);
+  assert.equal(s.estimatedMinutes, 75, "the 30 minutes nobody gave are not an estimate");
+  assert.equal(s.noEstimate, 2);
   assert.equal(s.clearedToday, 1);
   assert.equal(s.clearedThisWeek, 2);
   assert.equal(s.addedByDay.length, 12);
-  assert.equal(s.addedByDay[11], 1);
+  assert.equal(s.addedByDay[11], 2);
   assert.equal(s.minutesByDay[11], 30);
   assert.equal(s.clearedByDay[11], 1);
   assert.equal(s.clearedByDay[8], 1);
@@ -114,8 +115,8 @@ test("freeThisWeek keeps the longest window per day, today from now, later days 
   assert.equal(r.slots[1].date, addDays(today, 1));
   assert.deepEqual([r.slots[1].start, r.slots[1].end, r.slots[1].minutes], ["11:00", "18:00", 420]);
   assert.equal(r.slots[2].date, addDays(today, 2));
-  assert.equal(r.slots[2].start, "08:00");
-  assert.equal(r.slots[2].minutes, 600);
+  // The window is ten hours, but a day only holds eight.
+  assert.deepEqual([r.slots[2].start, r.slots[2].end, r.slots[2].minutes], ["08:00", "16:00", 480]);
 });
 
 test("freeThisWeek today rounds up like dayPlan and drops days without free time", () => {
@@ -134,7 +135,7 @@ test("freeThisWeek today rounds up like dayPlan and drops days without free time
 test("freeThisWeek shows at most 3 slots in date order, total is their sum", () => {
   const r = freeThisWeek([], [], today, early, settings(8, 18));
   assert.deepEqual(r.slots.map((s) => s.date), [today, addDays(today, 1), addDays(today, 2)]);
-  assert.equal(r.totalMinutes, 600 * 3);
+  assert.equal(r.totalMinutes, 480 * 3);
   assert.equal(r.totalMinutes, r.slots.reduce((n, s) => n + s.minutes, 0));
 });
 
@@ -142,13 +143,23 @@ test("freeThisWeek fits: first unused inbox task that fits, zero never, no reuse
   const a = task({ minutes: 50 }), b = task({ minutes: 90 }), zero = task({ minutes: 0 }), big = task({ minutes: 900 });
   const busy = [
     task({ scheduled: today, minutes: 360 }),
-    task({ scheduled: addDays(today, 1), minutes: 540 }),
+    task({ scheduled: addDays(today, 1), minutes: 420 }),
   ];
-  // today from 08:00: 08:00-... packs 360 then free 14:00-18:00 (240); tomorrow free 60; day after 600
+  // Of an eight-hour day, today has 2h left and tomorrow 1h; the day after is empty.
   const r = freeThisWeek(busy, [zero, big, a, b], today, early, settings(8, 18));
-  assert.deepEqual(r.slots.map((s) => s.minutes), [240, 60, 600]);
+  assert.deepEqual(r.slots.map((s) => s.minutes), [120, 60, 480]);
   assert.equal(r.slots[0].fits?.id, a.id);
   assert.equal(r.slots[1].fits, null, "a is used, b is too long for 60");
   assert.equal(r.slots[2].fits?.id, b.id);
-  assert.equal(r.totalMinutes, 900);
+  assert.equal(r.totalMinutes, 660);
+});
+
+test("freeThisWeek leaves out calendar events and days the plan has filled", () => {
+  const at = (n: number, h: number) => new Date(ty, tm - 1, td + n, h).toISOString();
+  const events = [{ id: "e", title: "Offsite", start: at(0, 13), end: at(0, 17), allDay: false }];
+  const spread = task({ scheduled: addDays(today, 1), finishDate: addDays(today, 2), isComplex: true, minutes: 1200 });
+  const r = freeThisWeek([spread], [], today, noon, settings(8, 22), { events });
+  assert.deepEqual(r.slots.map((s) => s.date), [today, addDays(today, 3), addDays(today, 4)]);
+  // 8h less 4h of events. The longest gap is 17:00 to 22:00, and four hours of it are free.
+  assert.deepEqual([r.slots[0].start, r.slots[0].end, r.slots[0].minutes], ["17:00", "21:00", 240]);
 });

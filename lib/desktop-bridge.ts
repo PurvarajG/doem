@@ -48,6 +48,8 @@ declare global {
       getPresence?: (fromISO: string, toISO: string) => Promise<PresenceSpan[]>;
       closeCapture: () => void;
       captureSaved: () => void;
+      /** Fits the capture window to its content. Optional: older builds lack it. */
+      resizeCapture?: (height: number) => void;
       platform: string;
     };
   }

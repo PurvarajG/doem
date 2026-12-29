@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import CarriedOver from "@/components/today/CarriedOver";
 import { useTasks } from "@/lib/store-context";
@@ -23,6 +24,14 @@ function Host({ tasks }: { tasks: ReturnType<typeof makeTask>[] }) {
 
 const setup = (tasks = [tA, tB]) => renderWorkspace(<Host tasks={tasks} />, emptyWorkspace({ tasks }));
 const expand = () => fireEvent.click(screen.getByRole("button", { name: /Carried over, \d+/ }));
+const tSpan = makeTask({
+  id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  title: "Old long one",
+  scheduled: "2026-03-01",
+  isComplex: true,
+  finishDate: "2026-03-02",
+});
+const ABOVE_LIST = ["Move all to today", "Move all to tomorrow", "Remove their dates"];
 
 describe("CarriedOver", () => {
   it("renders nothing for no tasks", () => {
@@ -74,6 +83,15 @@ describe("CarriedOver", () => {
     await waitFor(() => expect(mock.calls.some((c) => c.url.includes(`/api/tasks/${A}`))).toBe(true));
   });
 
+  it("each row's choices are in view without hovering", () => {
+    setup([tA]);
+    expand();
+    for (const name of ["Today", "Tomorrow", "Move to trash"]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
+    expect(screen.queryAllByTestId("row-hover-cluster")).toHaveLength(0);
+  });
+
   it("title opens the task", async () => {
     setup([tA]);
     expand();
@@ -81,7 +99,7 @@ describe("CarriedOver", () => {
     await waitFor(() => expect(screen.getByTestId("open").textContent).toBe(A));
   });
 
-  it("shows the stale prompt only with a 7+ day task and moves only those to the inbox", async () => {
+  it("shows the stale prompt only with a 7+ day task and clears only those dates", async () => {
     const recent = setup([tA]);
     expand();
     expect(screen.queryByText(/a week or more/)).toBeNull();
@@ -91,9 +109,59 @@ describe("CarriedOver", () => {
     mock.respondWith("/api/tasks/reschedule", [tB]);
     expand();
     expect(screen.getByText("Some of these have been carried over for a week or more.")).toBeTruthy();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Move them to the inbox" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Remove their dates" })));
     await waitFor(() => expect(mock.calls).toHaveLength(1));
     expect(mock.calls[0].body).toEqual({ ids: [B], day: null });
+  });
+
+  it("Remove their dates leaves out a task that spans several days", async () => {
+    const { mock } = setup([tB, tSpan]);
+    mock.respondWith("/api/tasks/reschedule", [tB]);
+    expand();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Remove their dates" })));
+    await waitFor(() => expect(mock.calls).toHaveLength(1));
+    expect(mock.calls[0].body).toEqual({ ids: [B], day: null });
+  });
+
+  it("no prompt when only multi-day tasks are that old", () => {
+    setup([tA, tSpan]);
+    expand();
+    expect(screen.queryByText(/a week or more/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove their dates" })).toBeNull();
+  });
+
+  it("the second click of a double-click never reaches the buttons above the list", async () => {
+    const { mock } = setup();
+    mock.respondWith("/api/tasks/reschedule", [tA, tB]);
+    expand();
+    for (const name of ABOVE_LIST) {
+      await act(async () => fireEvent.click(screen.getByRole("button", { name }), { detail: 2 }));
+    }
+    expect(mock.calls).toEqual([]);
+  });
+
+  it("double-clicking a button above the list acts once", async () => {
+    const { mock } = setup();
+    mock.respondWith("/api/tasks/reschedule", [tA, tB]);
+    expand();
+    await userEvent.dblClick(screen.getByRole("button", { name: "Move all to tomorrow" }));
+    await waitFor(() => expect(mock.calls.length).toBeGreaterThan(0));
+    expect(mock.calls.filter((c) => c.method === "POST" && c.url === "/api/tasks/reschedule")).toHaveLength(1);
+  });
+
+  it("the buttons above the list still work with one click, Enter and Space", async () => {
+    const { mock } = setup();
+    mock.respondWith("/api/tasks/reschedule", [tA, tB]);
+    expand();
+    for (const name of ABOVE_LIST) {
+      const button = screen.getByRole("button", { name });
+      for (const key of [null, "{Enter}", " "]) {
+        mock.calls.length = 0;
+        button.focus();
+        await (key ? userEvent.keyboard(key) : userEvent.click(button));
+        await waitFor(() => expect(mock.calls).toHaveLength(1));
+      }
+    }
   });
 
   it("never says Overdue or days", () => {

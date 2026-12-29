@@ -1,10 +1,14 @@
 "use client";
 
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { useTasks } from "@/lib/store-context";
 import { fmt, fmtClock, fmtDate } from "@/lib/format";
 import { toISODate } from "@/lib/parse";
+import { suggestStart } from "@/lib/record-start";
+import { closeWhenSaved, useSaveGate, type SaveGate } from "@/lib/useSaveGate";
 import type { Task } from "@/lib/types";
+import DescriptionInput from "./DescriptionInput";
+import { ignoreRepeatClick } from "./TaskRow";
 import CategoryDot from "./tracking/CategoryDot";
 import Button from "./ui/Button";
 import Caption from "./ui/Caption";
@@ -45,7 +49,7 @@ export function useElapsed(startedAt: string | undefined): string {
   return startedAt ? clock(startedAt, now) : "";
 }
 
-export default function TaskTime({ task }: { task: Task }) {
+export default function TaskTime({ task, gate }: { task: Task; gate?: SaveGate }) {
   const {
     running,
     startTimer,
@@ -53,6 +57,8 @@ export default function TaskTime({ task }: { task: Task }) {
     entriesFor,
     recordedMinutes,
     addManualEntry,
+    recentSegments,
+    timeEntries,
     patchTimeEntry,
     deleteTimeEntry,
     categories,
@@ -66,10 +72,44 @@ export default function TaskTime({ task }: { task: Task }) {
   const [adding, setAdding] = useState(false);
   const [minutes, setMinutes] = useState("30");
   const [date, setDate] = useState(toISODate(new Date()));
+  /** Null until a start is typed; until then the suggestion follows date and minutes. */
+  const [typedStart, setTypedStart] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(true);
+  const list = useRef<HTMLUListElement>(null);
+  const ownGate = useSaveGate();
+  const saves = gate ?? ownGate;
 
   const collapsible = entries.length > 3;
   const showList = !collapsible || open;
+
+  // Folding removes the notes, so it waits for them to save.
+  function toggleList() {
+    if (!open) return setOpen(true);
+    closeWhenSaved(saves, list.current, () => setOpen(false));
+  }
+
+  let start = "";
+  if (adding) {
+    start =
+      typedStart ??
+      (date ? suggestStart([...recentSegments, ...timeEntries], date, Number(minutes), new Date()) : "");
+  }
+  const startedAt = new Date(date && start ? `${date}T${start}` : NaN);
+  const canRecord = !Number.isNaN(startedAt.getTime()) && Number(minutes) > 0;
+
+  async function record() {
+    // Off while saving: a second press would be refused as overlapping the first.
+    setSaving(true);
+    const saved = await addManualEntry({
+      taskId: task.id,
+      startedAt: startedAt.toISOString(),
+      minutes: Number(minutes),
+    });
+    setSaving(false);
+    // A refusal keeps what was typed; the error bar says why.
+    if (saved) setAdding(false);
+  }
 
   return (
     <section className="space-y-3" aria-label="Start and tracked time">
@@ -86,7 +126,7 @@ export default function TaskTime({ task }: { task: Task }) {
         </Button>
 
         {isRunning && (
-          <span className="font-mono text-secondary tabular-nums text-ink" aria-live="polite">
+          <span className="font-mono text-secondary tabular-nums text-ink" aria-live="off">
             {elapsed}
           </span>
         )}
@@ -104,16 +144,16 @@ export default function TaskTime({ task }: { task: Task }) {
               size="sm"
               iconAfter={open ? "chevup" : "chev"}
               aria-expanded={open}
-              onClick={() => setOpen((v) => !v)}
+              onClick={toggleList}
             >
               {entries.length} sessions
             </Button>
           )}
           {showList && (
-            <ul className="space-y-1.5">
+            <ul ref={list} className="space-y-1.5">
               {entries.map((entry) => {
                 const category = categories.find((c) => c.id === entry.categoryId);
-                const day = fmtDate(entry.startedAt.slice(0, 10));
+                const day = fmtDate(toISODate(new Date(entry.startedAt)));
                 return (
                   <li key={entry.id} className="flex flex-wrap items-center gap-2 text-secondary">
                     {category && (
@@ -134,24 +174,31 @@ export default function TaskTime({ task }: { task: Task }) {
                       min={1}
                       aria-label={`Minutes recorded on ${day}`}
                       defaultValue={entry.minutes}
-                      onBlur={(e) => {
-                        const next = Number(e.target.value);
-                        if (next > 0 && next !== entry.minutes) patchTimeEntry(entry.id, { minutes: next });
+                      onBlur={async (e) => {
+                        const field = e.target;
+                        const next = Number(field.value);
+                        if (!(next > 0) || next === entry.minutes) return;
+                        // Refused: the error bar says why, and the field shows what is stored.
+                        if (!(await patchTimeEntry(entry.id, { minutes: next }))) field.value = String(entry.minutes);
                       }}
                       wrapperClassName="h-8 w-20 shrink-0 px-2"
                     />
-                    <Input
-                      defaultValue={entry.note ?? ""}
+                    <DescriptionInput
+                      field={`session:${entry.id}`}
+                      // "Record time", and Delete in comfortable, stand at the left edge below.
+                      lineClassName="pl-28"
+                      value={entry.note ?? ""}
+                      onSave={(note) => patchTimeEntry(entry.id, { note })}
+                      gate={saves}
                       placeholder="Note"
                       aria-label={`Note for the session on ${day}`}
-                      onBlur={(e) => {
-                        if (e.target.value !== (entry.note ?? "")) patchTimeEntry(entry.id, { note: e.target.value });
-                      }}
                       wrapperClassName="h-8 min-w-0 flex-1 px-2"
                     />
                     <Button
                       size="sm"
                       tone="danger"
+                      // The next session moves up under the pointer.
+                      onClickCapture={ignoreRepeatClick}
                       onClick={() => deleteTimeEntry(entry.id)}
                       aria-label="Delete time entry"
                     >
@@ -179,6 +226,17 @@ export default function TaskTime({ task }: { task: Task }) {
             />
           </div>
           <div className="space-y-1">
+            <Caption as="label" htmlFor="manual-start">
+              Start
+            </Caption>
+            <Input
+              id="manual-start"
+              type="time"
+              value={start}
+              onChange={(e) => setTypedStart(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
             <Caption as="label" htmlFor="manual-minutes">
               Minutes
             </Caption>
@@ -191,24 +249,19 @@ export default function TaskTime({ task }: { task: Task }) {
               wrapperClassName="w-24"
             />
           </div>
-          <Button
-            onClick={async () => {
-              const value = Number(minutes);
-              if (!(value > 0)) return;
-              await addManualEntry({
-                taskId: task.id,
-                startedAt: new Date(`${date}T09:00`).toISOString(),
-                minutes: value,
-              });
-              setAdding(false);
-            }}
-          >
+          <Button loading={saving} disabled={!canRecord} onClick={() => void record()}>
             Record
           </Button>
           <Button onClick={() => setAdding(false)}>Cancel</Button>
         </div>
       ) : (
-        <Button size="sm" onClick={() => setAdding(true)}>
+        <Button
+          size="sm"
+          onClick={() => {
+            setTypedStart(null);
+            setAdding(true);
+          }}
+        >
           Record time
         </Button>
       )}

@@ -4,7 +4,7 @@ import Checkbox from "@/components/ui/Checkbox";
 import Menu from "@/components/ui/Menu";
 import PostponeButton from "@/components/ui/PostponeButton";
 import TimerButton, { FocusButton } from "@/components/TimerButton";
-import { TaskMeta } from "@/components/TaskRow";
+import { ignoreRepeatClick, TaskMeta } from "@/components/TaskRow";
 import Icon, { type IconName } from "@/components/ui/Icon";
 import type { Suggestion } from "@/lib/next";
 import { useTasks } from "@/lib/store-context";
@@ -33,8 +33,9 @@ export default function UpNextRow({
   onSomethingElse: () => void;
   canSkip: boolean;
 }) {
-  const { completeTask, openTask } = useTasks();
+  const { completeTask, reopenTask, openTask, held } = useTasks();
   const { task } = suggestion;
+  const done = held.has(task.id);
   // The meta draws the priority pill and the due chip itself, so reasons that
   // repeat those facts are dropped by kind.
   const reasons = suggestion.reasons
@@ -55,9 +56,9 @@ export default function UpNextRow({
       className="kbd-ring -mx-1 mb-2 grid grid-cols-[20px_minmax(0,1fr)] items-center rail:grid-cols-[20px_minmax(0,1fr)_auto] gap-3 rounded-composer bg-raised p-4 shadow-md ring-1 ring-line-2"
     >
       <Checkbox
-        checked={false}
-        onCheckedChange={() => void completeTask(task.id)}
-        label={`Mark done ${task.title}`}
+        checked={done}
+        onCheckedChange={(next) => void (next ? completeTask(task.id) : reopenTask(task.id))}
+        label={done ? `Reopen ${task.title}` : `Mark done ${task.title}`}
       />
       <div className="min-w-0">
         <span className="inline-flex rounded-full bg-accent-soft px-2 py-0.5 text-caption font-medium text-accent">
@@ -67,7 +68,7 @@ export default function UpNextRow({
           <button
             type="button"
             onClick={() => openTask(task.id)}
-            className="min-w-0 truncate text-left text-upnext text-ink"
+            className={`min-w-0 truncate text-left text-upnext ${done ? "text-ink-3 line-through" : "text-ink"}`}
           >
             {task.title}
           </button>
@@ -83,6 +84,8 @@ export default function UpNextRow({
       </div>
       <div
         data-testid="up-next-actions"
+        onClickCapture={ignoreRepeatClick}
+        inert={done}
         className="col-start-2 flex flex-wrap items-center justify-start gap-2 rail:col-start-auto rail:shrink-0 rail:flex-nowrap rail:justify-end"
       >
         <PostponeButton task={task} todayISO={todayISO} variant="ghost" />

@@ -51,6 +51,18 @@ describe("DaySchedule", () => {
     expect(screen.getByText("1h 30m")).toBeInTheDocument();
   });
 
+  test("a long title gives way to its duration", () => {
+    show({ ...plan, blocks: [plan.blocks[1], plan.blocks[3]] });
+    const title = screen.getByRole("button", { name: "Backdrop proofs" });
+    expect(title).toHaveClass("min-w-0", "truncate");
+    // A plain 1fr column is never narrower than its text, so the row would run off the card.
+    for (const duration of ["1h 30m", "1h"]) {
+      const minutes = screen.getByText(duration);
+      expect(minutes).toHaveClass("shrink-0");
+      expect(minutes.parentElement!.parentElement).toHaveClass("grid-cols-[44px_minmax(0,1fr)]");
+    }
+  });
+
   test("current block has the now edge, not a full ring", () => {
     show(plan);
     const blk = screen.getByRole("button", { name: "Finalise venue" }).parentElement!;
@@ -61,8 +73,15 @@ describe("DaySchedule", () => {
 
   test("free blocks with and without fits", () => {
     show(plan);
-    expect(screen.getByText("Free, fits Sponsor draft")).toBeInTheDocument();
-    expect(screen.getByText("Free")).toBeInTheDocument();
+    expect(screen.getByText("Open, fits Sponsor draft")).toBeInTheDocument();
+    expect(screen.getByText("Open")).toBeInTheDocument();
+  });
+
+  test("a calendar event shows its name and length, and is not a task", () => {
+    show({ ...plan, blocks: [{ kind: "event", title: "Offsite", start: "15:00", end: "17:15", minutes: 135 }] });
+    expect(screen.getByText("Offsite")).toBeInTheDocument();
+    expect(screen.getByText("2h 15m")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   test("empty plan", () => {

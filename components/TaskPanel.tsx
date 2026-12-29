@@ -1,8 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTasks } from "@/lib/store-context";
+import { useKeptTexts } from "@/lib/keptText";
 import { fmt, fmtDate, PRIORITY_NAME } from "@/lib/format";
+import { closeWhenSaved, useSaveGate, type SaveGate } from "@/lib/useSaveGate";
 import {
   DURATIONS,
   type Priority,
@@ -13,10 +15,12 @@ import {
 import SidePanel from "./ui/SidePanel";
 import Caption from "./ui/Caption";
 import Button from "./ui/Button";
+import CommitInput from "./ui/CommitInput";
 import Input from "./ui/Input";
 import Segmented from "./ui/Segmented";
 import Toggle from "./ui/Toggle";
 import TaskTime from "./TaskTime";
+import { notSavedMessage, NotSaved, useSavedText } from "./DescriptionInput";
 import SubtaskList from "./SubtaskList";
 
 /** Same surface as ui/Input's "field" variant, for the elements Input cannot wrap. */
@@ -44,56 +48,86 @@ function Row({
   );
 }
 
+/** How long typing has to stop before the text is saved. */
+const PAUSE_MS = 500;
+
 /**
- * Text that saves on blur (and Enter when single-line), so a slow network never
- * fights the cursor. Local text is authoritative while focused.
+ * Text that saves after a pause in typing, and at once on blur (and Enter when
+ * single-line). Local text is authoritative while focused, so a slow network
+ * never fights the cursor, and it stays put when a save fails: the rollback
+ * changes `value`, never what was typed.
  */
 function SavingText({
   id,
+  field: name,
   label,
   value,
   onSave,
+  gate,
   multiline = false,
   placeholder,
 }: {
   id: string;
+  /** Names the task and the place, so a refused text comes back here and nowhere else. */
+  field: string;
   label: string;
   value: string;
-  onSave: (next: string) => void;
+  /** Resolves false when the save failed. */
+  onSave: (next: string) => Promise<boolean>;
+  gate: SaveGate;
   multiline?: boolean;
   placeholder?: string;
 }) {
-  const [draft, setDraft] = useState(value);
-  const [adopted, setAdopted] = useState(value);
-  const [focused, setFocused] = useState(false);
+  const field = useSavedText(name, value, onSave, gate);
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  if (!focused && value !== adopted) {
-    setAdopted(value);
-    setDraft(value);
-  }
+  useEffect(() => () => clearTimeout(pause.current), []);
 
   const shared = {
     id,
-    value: draft,
+    value: field.draft,
     placeholder,
-    onFocus: () => setFocused(true),
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      setDraft(e.target.value),
+    onFocus: field.focus,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const next = e.target.value;
+      field.setDraft(next);
+      clearTimeout(pause.current);
+      if (field.unsaved(next)) pause.current = setTimeout(() => field.commit(next), PAUSE_MS);
+    },
     onBlur: () => {
-      setFocused(false);
-      if (draft !== value) onSave(draft);
+      clearTimeout(pause.current);
+      field.blur();
     },
   };
 
   return (
     <Row label={label} htmlFor={id}>
       {multiline ? (
-        <textarea {...shared} rows={4} className={TEXTAREA_CLASS} />
+        <textarea
+          {...shared}
+          rows={4}
+          aria-invalid={field.failed || undefined}
+          className={`${TEXTAREA_CLASS} aria-[invalid=true]:inset-ring-hi`}
+        />
       ) : (
         <Input
           {...shared}
+          invalid={field.failed}
           onKeyDown={(e) => {
             if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
+        />
+      )}
+      {field.failed && (
+        <NotSaved
+          message={notSavedMessage(null, field.overtaken)}
+          onRetry={() => {
+            clearTimeout(pause.current);
+            field.retry(field.draft);
+          }}
+          onDiscard={() => {
+            clearTimeout(pause.current);
+            field.discard();
           }}
         />
       )}
@@ -178,7 +212,15 @@ function BlockedBy({ task }: { task: Task }) {
   );
 }
 
-function PanelBody({ task }: { task: Task }) {
+function PanelBody({
+  task,
+  gate,
+  ref,
+}: {
+  task: Task;
+  gate: SaveGate;
+  ref: React.Ref<HTMLDivElement>;
+}) {
   const { projects, stagesFor, patchTask } = useTasks();
   const stages = task.projectId ? stagesFor(task.projectId) : [];
 
@@ -190,70 +232,82 @@ function PanelBody({ task }: { task: Task }) {
       task.expiresOn ||
       (task.blockedBy?.length ?? 0) > 0,
   );
-  const [moreOpen, setMoreOpen] = useState(moreSet);
+  // Refused tags are shown too, though the task has none.
+  const tagsKept = useKeptTexts().has(`task:${task.id}:tags`);
+  const [moreOpen, setMoreOpen] = useState(moreSet || tagsKept);
+  const more = useRef<HTMLDivElement>(null);
+
+  // Folding removes the fields, so it waits for them to save.
+  function toggleMore() {
+    if (!moreOpen) return setMoreOpen(true);
+    closeWhenSaved(gate, more.current, () => setMoreOpen(false));
+  }
 
   return (
-    <div className="space-y-5">
+    <div ref={ref} className="space-y-5">
       <SavingText
+        gate={gate}
         id="task-title"
+        field={`task:${task.id}:title`}
         label="Title"
         value={task.title}
-        onSave={(title) => title.trim() && patchTask(task.id, { title: title.trim() })}
+        onSave={async (title) => !title.trim() || patchTask(task.id, { title: title.trim() })}
       />
 
-      <TaskTime task={task} />
+      <TaskTime task={task} gate={gate} />
 
       <div className="grid grid-cols-2 gap-4">
         <Row label="Date" htmlFor="task-date">
-          <Input
+          <CommitInput
             id="task-date"
             type="date"
             value={task.scheduled ?? ""}
-            onChange={(e) => patchTask(task.id, { scheduled: e.target.value || null })}
-            />
+            onCommit={(next) => patchTask(task.id, { scheduled: next || null })}
+          />
         </Row>
 
         {task.isComplex ? (
           <Row label="Finish" htmlFor="task-finish">
-            <Input
+            <CommitInput
               id="task-finish"
               type="date"
               min={task.scheduled ?? undefined}
               value={task.finishDate ?? task.scheduled ?? ""}
-              onChange={(e) => e.target.value && patchTask(task.id, { finishDate: e.target.value })}
-                />
+              onCommit={(next) => next && patchTask(task.id, { finishDate: next })}
+            />
           </Row>
         ) : (
           <Row label="Time" htmlFor="task-time">
-            <Input
+            <CommitInput
               id="task-time"
               type="time"
               value={task.dueTime ?? ""}
-              onChange={(e) => patchTask(task.id, { dueTime: e.target.value })}
-                />
+              onCommit={(next) => patchTask(task.id, { dueTime: next })}
+            />
           </Row>
         )}
       </div>
 
       <Row label="Estimate" htmlFor="task-estimate">
         <div className="flex items-center gap-3">
-          <Input
+          <CommitInput
+            // Another task must not inherit a number still being typed.
+            key={task.id}
             id="task-estimate"
             type="number"
             min={1}
             step={5}
-            value={task.minutes}
-            onChange={(e) => {
-              const n = Math.round(Number(e.target.value));
-              if (Number.isFinite(n) && n >= 1) patchTask(task.id, { minutes: n });
-            }}
+            value={String(task.minutes)}
+            onCommit={(next) => patchTask(task.id, { minutes: Number(next) })}
             wrapperClassName="w-28"
           />
-          <span className="font-mono text-meta text-ink-3">{fmt(task.minutes)}</span>
+          <span className="font-mono text-meta text-ink-3">
+            {task.noEstimate ? `Not set. Planned as ${fmt(task.minutes)}.` : fmt(task.minutes)}
+          </span>
         </div>
         <div className="flex flex-wrap gap-2">
           {DURATIONS.map((d) => {
-            const current = task.minutes === d;
+            const current = !task.noEstimate && task.minutes === d;
             return (
               <Button
                 key={d}
@@ -317,7 +371,9 @@ function PanelBody({ task }: { task: Task }) {
       </div>
 
       <SavingText
+        gate={gate}
         id="task-notes"
+        field={`task:${task.id}:notes`}
         label="Notes"
         value={task.notes ?? ""}
         multiline
@@ -332,7 +388,7 @@ function PanelBody({ task }: { task: Task }) {
           type="button"
           aria-expanded={moreOpen}
           aria-controls="task-more"
-          onClick={() => setMoreOpen((o) => !o)}
+          onClick={toggleMore}
           className="flex w-full items-center justify-between rounded-tab py-1 text-secondary font-medium text-ink-2 hover:text-ink"
         >
           More
@@ -342,7 +398,7 @@ function PanelBody({ task }: { task: Task }) {
         </button>
 
         {moreOpen && (
-          <div id="task-more" className="mt-4 space-y-5">
+          <div ref={more} id="task-more" className="mt-4 space-y-5">
             <Row label="Repeat" htmlFor="task-recurrence">
               <select
                 id="task-recurrence"
@@ -355,7 +411,7 @@ function PanelBody({ task }: { task: Task }) {
                           interval: task.recurrence?.interval ?? 1,
                           ...(task.recurrence?.from ? { from: task.recurrence.from } : {}),
                         }
-                      : undefined,
+                      : null,
                   })
                 }
                 className={SELECT_CLASS}
@@ -385,7 +441,9 @@ function PanelBody({ task }: { task: Task }) {
             )}
 
             <SavingText
+              gate={gate}
               id="task-tags"
+              field={`task:${task.id}:tags`}
               label="Tags"
               value={task.tags.join(", ")}
               placeholder="errands, deep-work"
@@ -416,20 +474,20 @@ function PanelBody({ task }: { task: Task }) {
 
             <div className="grid grid-cols-2 gap-4">
               <Row label="Hide until" htmlFor="task-start-on">
-                <Input
+                <CommitInput
                   id="task-start-on"
                   type="date"
                   value={task.startOn ?? ""}
-                  onChange={(e) => patchTask(task.id, { startOn: e.target.value || null })}
-                        />
+                  onCommit={(next) => patchTask(task.id, { startOn: next || null })}
+                />
               </Row>
               <Row label="Expires" htmlFor="task-expires-on">
-                <Input
+                <CommitInput
                   id="task-expires-on"
                   type="date"
                   value={task.expiresOn ?? ""}
-                  onChange={(e) => patchTask(task.id, { expiresOn: e.target.value || null })}
-                        />
+                  onCommit={(next) => patchTask(task.id, { expiresOn: next || null })}
+                />
               </Row>
             </div>
             {(task.startOn || task.expiresOn) && (
@@ -455,13 +513,40 @@ export default function TaskPanel() {
   const { tasks, openTaskId, closeTask, completeTask, reopenTask, trashTask } = useTasks();
 
   const task = useMemo(() => tasks.find((t) => t.id === openTaskId) ?? null, [tasks, openTaskId]);
+
+  // The panel does not close over text that was not saved.
+  const gate = useSaveGate();
+  const body = useRef<HTMLDivElement>(null);
+  const openNow = useRef(openTaskId);
+  useEffect(() => {
+    openNow.current = openTaskId;
+  }, [openTaskId]);
+
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (refusals) body.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [refusals]);
+
+  // SidePanel moves the focus each time this changes, so it keeps its identity.
+  const close = useCallback(() => {
+    const asked = openNow.current;
+    closeWhenSaved(
+      gate,
+      body.current,
+      () => {
+        if (openNow.current === asked) closeTask();
+      },
+      () => setRefusals((n) => n + 1),
+    );
+  }, [gate, closeTask]);
+
   if (!task) return null;
   const done = task.status === "done";
 
   return (
     <SidePanel
       open
-      onClose={closeTask}
+      onClose={close}
       title="Task"
       footer={
         <div className="flex items-center justify-between">
@@ -483,7 +568,7 @@ export default function TaskPanel() {
         </div>
       }
     >
-      <PanelBody key={task.id} task={task} />
+      <PanelBody key={task.id} task={task} gate={gate} ref={body} />
     </SidePanel>
   );
 }

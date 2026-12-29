@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction } from "../db";
 import type { Tx } from "../db";
+import { fmtClock } from "../format";
 import type { Gap, Segment, TrackingSettings } from "../types";
-import { db, rowToSegment, type Q, type SegmentRow } from "./rows";
+import { db, rowToSegment, withTrashedTasks, type Q, type SegmentRow } from "./rows";
 import { resolveTaskCategoryId } from "./task-category";
 
 /** Thrown when a second segment would start while one is already running; APIs map it to 409. */
@@ -12,7 +13,7 @@ export class TimerConflict extends Error {
   }
 }
 
-/** Thrown when a manual or backfilled segment would overlap one that already exists. */
+/** Thrown when time added or edited by hand would overlap an entry that already exists. */
 export class SegmentOverlap extends Error {}
 
 export type StartSegmentInput = {
@@ -41,7 +42,7 @@ export async function listSegments(fromISO: string, toISO: string): Promise<Segm
       order by started_at asc`,
     [fromISO, toISO],
   );
-  return rows.map(rowToSegment);
+  return withTrashedTasks(db, rows.map(rowToSegment));
 }
 
 export async function runningSegment(q: Q = db): Promise<Segment | null> {
@@ -106,6 +107,7 @@ export async function addManualSegment(input: {
   note?: string;
 }): Promise<Segment> {
   return withTransaction(async (tx) => {
+    assertPast(input.startedAt, input.endedAt);
     await assertNoOverlap(tx, input.startedAt, input.endedAt);
     const categoryId = await resolveCategoryId(tx, input);
     const rows = await tx.query<SegmentRow>(
@@ -137,6 +139,7 @@ export async function fillGap(input: {
   note?: string;
 }): Promise<Segment> {
   return withTransaction(async (tx) => {
+    assertPast(input.startedAt, input.endedAt);
     await assertNoOverlap(tx, input.startedAt, input.endedAt);
     const categoryId = await resolveCategoryId(tx, input);
     // A task-linked backfill is never also an activity — same one-subject rule as a live segment.
@@ -151,14 +154,40 @@ export async function fillGap(input: {
   });
 }
 
-async function assertNoOverlap(tx: Tx, startedAt: string, endedAt: string): Promise<void> {
-  const overlapping = await tx.query<{ id: string }>(
-    `select id from segments
-      where tstzrange(started_at, coalesce(ended_at, now())) && tstzrange($1::timestamptz, $2::timestamptz)
+/** An end anywhere in the current minute counts as now: screens show no seconds. */
+export function isFuture(endMs: number): boolean {
+  return Math.floor(endMs / 60_000) > Math.floor(Date.now() / 60_000);
+}
+
+/** Time added by hand has already happened. */
+export function assertPast(startedAt: string, endedAt?: string): void {
+  if (Date.parse(startedAt) > Date.now()) {
+    throw new SegmentOverlap("That would start in the future. Pick an earlier time.");
+  }
+  if (endedAt && isFuture(Date.parse(endedAt))) {
+    throw new SegmentOverlap("That would end in the future. Pick a shorter time.");
+  }
+}
+
+/** Refuses a span that covers tracked time, naming the earliest entry in the way. */
+export async function assertNoOverlap(
+  tx: Tx,
+  startedAt: string,
+  endedAt: string,
+  exceptId?: string,
+): Promise<void> {
+  const [inTheWay] = await tx.query<{ started_at: string; ended_at: string | null }>(
+    `select started_at, ended_at from segments
+      where id is distinct from $3::uuid
+        and tstzrange(started_at, coalesce(ended_at, now())) && tstzrange($1::timestamptz, $2::timestamptz)
+      order by started_at asc
       limit 1`,
-    [startedAt, endedAt],
+    [startedAt, endedAt, exceptId ?? null],
   );
-  if (overlapping.length) throw new SegmentOverlap("This span overlaps a segment that's already tracked");
+  if (!inTheWay) return;
+  const from = fmtClock(new Date(inTheWay.started_at));
+  const to = inTheWay.ended_at ? fmtClock(new Date(inTheWay.ended_at)) : "now";
+  throw new SegmentOverlap(`Something is already tracked from ${from} to ${to}. Pick a time that doesn't overlap it.`);
 }
 
 export async function updateSegment(
@@ -179,16 +208,11 @@ export async function updateSegment(
     if (patch.startedAt !== undefined || patch.endedAt !== undefined) {
       const startedAt = patch.startedAt ?? existing.startedAt;
       const endedAt = patch.endedAt ?? existing.endedAt;
-      if (endedAt) {
-        const overlapping = await tx.query<{ id: string }>(
-          `select id from segments
-            where id <> $1
-              and tstzrange(started_at, coalesce(ended_at, now())) && tstzrange($2::timestamptz, $3::timestamptz)
-            limit 1`,
-          [id, startedAt, endedAt],
-        );
-        if (overlapping.length) throw new SegmentOverlap("This span overlaps a segment that's already tracked");
-      }
+      // Only what adds time is checked, so an entry can always be shortened.
+      const earlier = Date.parse(startedAt) < Date.parse(existing.startedAt);
+      const later = !!patch.endedAt && Date.parse(patch.endedAt) > Date.parse(existing.endedAt ?? patch.endedAt);
+      if (earlier || later || !existing.endedAt) assertPast(startedAt, patch.endedAt);
+      if (endedAt) await assertNoOverlap(tx, startedAt, endedAt, id);
     }
 
     const sets: string[] = [];
@@ -219,14 +243,14 @@ export async function updateSegment(
       sets.push(`note = $${i++}`);
       vals.push(patch.note || null);
     }
-    if (sets.length === 0) return existing;
+    if (sets.length === 0) return (await withTrashedTasks(tx, [existing]))[0];
 
     vals.push(id);
     const rows = await tx.query<SegmentRow>(
       `update segments set ${sets.join(", ")}, updated_at = now() where id = $${i} returning *`,
       vals,
     );
-    return rows.length ? rowToSegment(rows[0]) : null;
+    return rows.length ? (await withTrashedTasks(tx, [rowToSegment(rows[0])]))[0] : null;
   });
 }
 
@@ -272,13 +296,42 @@ export async function splitSegmentAt(
         wasRunning ? true : null,
       ],
     );
-    return { before: rowToSegment(beforeRows[0]), after: rowToSegment(afterRows[0]) };
+    const [before, after] = await withTrashedTasks(tx, [rowToSegment(beforeRows[0]), rowToSegment(afterRows[0])]);
+    return { before, after };
   });
 }
 
 export async function deleteSegment(id: string): Promise<boolean> {
   const rows = await db.query<{ id: string }>(`delete from segments where id = $1 returning id`, [id]);
   return rows.length > 0;
+}
+
+/**
+ * Undo for deleteSegment: the same finished entry under its own id. It may
+ * overlap another one, since it was there a moment ago. If the id is already
+ * there, that entry is left as it is.
+ */
+export async function restoreSegment(
+  segment: Omit<Segment, "endedAt" | "createdAt" | "updatedAt"> & { endedAt: string },
+): Promise<Segment> {
+  return withTransaction(async (tx) => {
+    await tx.query(
+      `insert into segments (id, started_at, ended_at, category_id, activity_id, task_id, note, source)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
+       on conflict (id) do nothing`,
+      [
+        segment.id,
+        segment.startedAt,
+        segment.endedAt,
+        segment.categoryId,
+        segment.activityId ?? null,
+        segment.taskId ?? null,
+        segment.note ?? null,
+        segment.source,
+      ],
+    );
+    return (await withTrashedTasks(tx, [(await getSegment(segment.id, tx))!]))[0];
+  });
 }
 
 /**

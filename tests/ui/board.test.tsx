@@ -112,7 +112,7 @@ describe("project kanban board", () => {
     const { workspace } = board();
     const { mock } = renderWorkspace(<Surface />, workspace);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Done lane options" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Done column options" }));
     expect(screen.getByRole("menuitem", { name: /Delete column/ })).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(screen.getByRole("menuitem", { name: "Move left" }));
 
@@ -239,7 +239,7 @@ describe("project kanban board", () => {
     expect(scroller).not.toHaveAttribute("data-fade");
   });
 
-  test("Add lane takes a name and Enter, and the new column lands before Done", async () => {
+  test("Add column takes a name and Enter, and the new column lands before Done", async () => {
     const { workspace } = board();
     const { mock } = renderWorkspace(<Surface />, workspace);
     const review = { ...stages[1], id: "44444444-4444-4444-8444-444444444444", name: "Review", sortOrder: 3 };
@@ -248,7 +248,7 @@ describe("project kanban board", () => {
     mock.respondNext(`/api/projects/${project.id}/stages`, review, "POST");
     mock.respondNext(`/api/projects/${project.id}/stages`, reordered, "GET");
 
-    await userEvent.click(await screen.findByRole("button", { name: "Add lane" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add column" }));
     await userEvent.type(screen.getByLabelText("New column name"), "Review{Enter}");
 
     await waitFor(() => expect(screen.getByText("Review column added.")).toBeInTheDocument());
@@ -263,11 +263,11 @@ describe("project kanban board", () => {
     expect(screen.getByLabelText("New column name")).toHaveValue("");
   });
 
-  test("the lane track sizes to its lanes and Add lane sits right after it", async () => {
+  test("the lane track sizes to its lanes and Add column sits right after it", async () => {
     const { workspace } = board();
     renderWorkspace(<Surface />, workspace);
 
-    const add = await screen.findByRole("button", { name: "Add lane" });
+    const add = await screen.findByRole("button", { name: "Add column" });
     const track = add.previousElementSibling as HTMLElement;
     expect(track).toContainElement(screen.getByRole("region", { name: "Backlog, 1 task" }));
     expect(track.className).not.toContain("min-w-0");

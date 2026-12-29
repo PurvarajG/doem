@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import TrashPage from "@/app/trash/page";
 import Icon from "@/components/ui/Icon";
 import UndoBar from "@/components/ui/UndoBar";
+import type { TimeEntry } from "@/lib/types";
 import { emptyWorkspace, makeTask, renderWorkspace } from "./harness";
 
 vi.mock("next/navigation", () => ({
@@ -25,7 +26,7 @@ function Gate({ children }: { children: ReactNode }) {
   return open ? <>{children}</> : null;
 }
 
-function setup(trash: unknown[]) {
+function setup(trash: unknown[], timeEntries: TimeEntry[] = []) {
   const confirm = vi.spyOn(window, "confirm");
   const view = renderWorkspace(
     <>
@@ -34,7 +35,7 @@ function setup(trash: unknown[]) {
       </Gate>
       <UndoBar />
     </>,
-    emptyWorkspace(),
+    emptyWorkspace({ timeEntries }),
   );
   view.mock.respondWith("/api/tasks/trash", trash);
   act(() => openGate());
@@ -124,5 +125,30 @@ describe("Trash page", () => {
   it("shows the empty state", async () => {
     setup([]);
     expect(await screen.findAllByText("Nothing in the trash.")).toHaveLength(2);
+  });
+
+  it("says how much tracked time is kept, and keeps the row when the delete fails", async () => {
+    const user = userEvent.setup();
+    const entry = {
+      id: "99999999-9999-4999-8999-999999999999",
+      taskId: A,
+      categoryId: "00000000-0000-0000-0000-000000000002",
+      startedAt: "2026-03-01T09:00:00.000Z",
+      endedAt: "2026-03-01T10:30:00.000Z",
+      minutes: 90,
+      createdAt: "2026-03-01T09:00:00.000Z",
+      updatedAt: "2026-03-01T10:30:00.000Z",
+    };
+    const { mock } = setup([makeTask({ id: A, title: "Old draft" })], [entry]);
+    await user.click(await screen.findByRole("button", { name: "Delete forever" }));
+    const dialog = screen.getByRole("alertdialog");
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent("The 1h 30m you tracked stays in Tracking, under this name."),
+    );
+
+    mock.failNext(`/api/tasks/${A}/forever`);
+    await user.click(within(dialog).getByRole("button", { name: "Delete forever" }));
+    await waitFor(() => expect(dialog).toHaveTextContent("That didn't delete. Nothing was changed."));
+    expect(screen.getByRole("button", { name: "Old draft" })).toBeTruthy();
   });
 });

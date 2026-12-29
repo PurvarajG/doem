@@ -11,14 +11,24 @@ import { ageLabel } from "./inbox-data";
 
 /**
  * One Inbox task (soft.html .task): the plain task row with an age meta item,
- * and Today (ghost), Pick a day (chip) and Move to trash (32px circle) on hover/focus.
+ * and Today (ghost), Pick a day (chip) and Move to trash (32px circle) on hover/focus,
+ * or always with `showActions` (the weekly reset).
  */
-export default function InboxRow({ task, todayISO }: { task: Task; todayISO: string }) {
+export default function InboxRow({
+  task,
+  todayISO,
+  showActions,
+}: {
+  task: Task;
+  todayISO: string;
+  showActions?: boolean;
+}) {
   const { rescheduleTasks, trashTask } = useTasks();
   return (
     <TaskRow
       task={task}
       todayISO={todayISO}
+      showActions={showActions}
       meta={
         <span className={ITEM}>
           <Icon name="clock" size={13} />

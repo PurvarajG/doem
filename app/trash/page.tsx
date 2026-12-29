@@ -9,18 +9,20 @@ import Dialog from "@/components/ui/Dialog";
 import EmptyState from "@/components/ui/EmptyState";
 import Icon from "@/components/ui/Icon";
 import PageHead from "@/components/ui/PageHead";
+import { fmt } from "@/lib/format";
 import { toISODate } from "@/lib/parse";
 import { useTasks } from "@/lib/store-context";
 import { useNow } from "@/lib/useNow";
 
 export default function TrashPage() {
-  const { restoreTask, undoOffer } = useTasks();
+  const { restoreTask, undoOffer, recordedMinutes } = useTasks();
   const now = useNow();
   const todayISO = now ? toISODate(now) : "";
   const [tasks, setTasks] = useState<Task[]>([]);
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState<Task | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [failed, setFailed] = useState(false);
   const restored = useRef(false);
   const hadOffer = useRef(false);
 
@@ -61,14 +63,25 @@ export default function TrashPage() {
     if (!pending || deleting) return;
     const id = pending.id;
     setDeleting(true);
+    setFailed(false);
     try {
-      await fetch(`/api/tasks/${id}/forever`, { method: "DELETE" });
+      const res = await fetch(`/api/tasks/${id}/forever`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
       setTasks((prev) => prev.filter((t) => t.id !== id));
+      setPending(null);
+    } catch {
+      setFailed(true);
     } finally {
       setDeleting(false);
-      setPending(null);
     }
   }
+
+  function close() {
+    setPending(null);
+    setFailed(false);
+  }
+
+  const tracked = pending ? recordedMinutes(pending.id) : 0;
 
   const subtitle = !ready
     ? undefined
@@ -114,13 +127,19 @@ export default function TrashPage() {
 
       <Dialog
         open={pending !== null}
-        onClose={() => setPending(null)}
+        onClose={close}
         role="alertdialog"
         title={`Delete “${pending?.title ?? ""}” forever?`}
-        description="This cannot be undone."
+        description={
+          failed
+            ? "That didn't delete. Nothing was changed."
+            : tracked > 0
+              ? `This cannot be undone. The ${fmt(tracked)} you tracked stays in Tracking, under this name.`
+              : "This cannot be undone."
+        }
         actions={
           <>
-            <Button variant="ghost" onClick={() => setPending(null)}>
+            <Button variant="ghost" onClick={close}>
               Cancel
             </Button>
             <Button variant="primary" tone="danger" onClick={() => void deleteForever()}>

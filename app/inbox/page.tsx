@@ -16,7 +16,7 @@ import { useTasks } from "@/lib/store-context";
 import { useNow } from "@/lib/useNow";
 
 export default function InboxPage() {
-  const { tasks, ready } = useTasks();
+  const { tasks, placed, ready } = useTasks();
   const now = useNow();
   const todayISO = now ? toISODate(now) : "";
   const [sort, setSort] = useState<InboxSort>("oldest");
@@ -67,7 +67,7 @@ export default function InboxPage() {
           />
         </div>
         <div data-tour="inbox-list">
-          <InboxList tasks={inbox} todayISO={todayISO} ready={known} />
+          <InboxList tasks={inboxTasks(placed.tasks, todayISO, sort)} todayISO={todayISO} ready={known} />
         </div>
       </div>
     </PageHead>

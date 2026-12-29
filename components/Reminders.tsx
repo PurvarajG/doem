@@ -3,6 +3,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useTasks } from "@/lib/store-context";
 import { toISODate } from "@/lib/parse";
+import { useNow } from "@/lib/useNow";
 import { remindersDue } from "@/lib/reminders";
 import type { DoemReminder } from "@/lib/desktop-bridge";
 import Button from "@/components/ui/Button";
@@ -29,6 +30,9 @@ export default function Reminders() {
   const { tasks, ready } = useTasks();
   const fired = useRef(new Set<string>());
   const sentKey = useRef<string | null>(null);
+  // Ticks past midnight and after sleep, so the new day's list is sent.
+  const now = useNow();
+  const day = now && toISODate(now);
 
   // Both the browser's permission and the saved dismissal are external state,
   // so they're read as a store rather than copied into React by an effect.
@@ -83,7 +87,7 @@ export default function Reminders() {
     check();
     const id = setInterval(check, 30_000);
     return () => clearInterval(id);
-  }, [tasks, ready]);
+  }, [tasks, ready, day]);
 
   async function enable() {
     await Notification.requestPermission();

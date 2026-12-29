@@ -2,12 +2,12 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import WeekNumbers from "@/components/wrap/WeekNumbers";
 
-const base = { done: 12, focusedMinutes: 2190, accuracy: 84 };
+const base = { done: 12, trackedMinutes: 2190, accuracy: 84 };
 
 describe("WeekNumbers", () => {
   test("three tiles with captions", () => {
     render(<WeekNumbers numbers={base} />);
-    for (const l of ["Done", "Focused", "Estimates"]) {
+    for (const l of ["Done", "Tracked", "Estimates"]) {
       expect(screen.getByText(l)).toBeInTheDocument();
     }
     expect(screen.getAllByRole("listitem")).toHaveLength(3);

@@ -8,10 +8,11 @@ import Button from "../ui/Button";
 import Card, { CardHeader } from "../ui/Card";
 import Icon from "../ui/Icon";
 import IconButton from "../ui/IconButton";
+import PostponeButton from "../ui/PostponeButton";
 import TaskRow from "../TaskRow";
 import CommitTomorrow from "./CommitTomorrow";
 
-/** Tomorrow in the wrap: planned tasks, then an open Carried over group, each with Commit, Later and Move to trash. */
+/** Tomorrow in the wrap: planned tasks, then an open Carried over group, each with Commit, Later and Move to trash. A leftover can also go to any day of the week. */
 export default function TomorrowCard({
   planned,
   carried,
@@ -30,6 +31,7 @@ export default function TomorrowCard({
         key={task.id}
         task={task}
         todayISO={todayISO}
+        showActions
         actions={
           <>
             <CommitTomorrow task={task} dayISO={tomorrowISO} />
@@ -37,6 +39,9 @@ export default function TomorrowCard({
               <Button variant="ghost" size="sm" onClick={() => void rescheduleTasks([task.id], null)}>
                 Later
               </Button>
+            )}
+            {(task.scheduled ?? "") <= todayISO && (
+              <PostponeButton task={task} todayISO={todayISO} variant="pick" size="sm" />
             )}
             <IconButton
               icon="trash"

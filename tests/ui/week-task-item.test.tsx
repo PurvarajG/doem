@@ -31,6 +31,11 @@ describe("WeekTaskItem", () => {
     expect(screen.getByText("1h 30m")).toBeTruthy();
   });
 
+  it("an estimate nobody gave reads as a guess", async () => {
+    setup(makeTask({ title: "Book van", noEstimate: true, minutes: 30 }));
+    expect(await screen.findByText("about 30m")).toBeTruthy();
+  });
+
   it("omits the estimate for 0 minutes", async () => {
     setup(makeTask({ title: "Quick", minutes: 0 }));
     await screen.findByText("Quick");

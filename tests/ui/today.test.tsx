@@ -31,6 +31,56 @@ describe("Today page", () => {
     expect(main.textContent!.split("Ship the report").length - 1).toBe(1);
   });
 
+  test("Planned is one number on the page, and tracked time comes off what is left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-14T12:00:00"));
+    const open = makeTask({ scheduled: "2026-08-14", minutes: 60 });
+    const done = makeTask({
+      id: "aaaaaaaa-1111-4111-8111-111111111111", scheduled: "2026-08-14", minutes: 45, status: "done",
+      completedAt: new Date("2026-08-14T09:00:00").toISOString(),
+    });
+    const startedAt = new Date("2026-08-14T10:00:00").toISOString();
+    const entry = {
+      id: "e1", taskId: open.id, categoryId: "c", startedAt, endedAt: new Date("2026-08-14T10:20:00").toISOString(),
+      minutes: 20, createdAt: startedAt, updatedAt: startedAt,
+    };
+    renderWorkspace(<Today />, emptyWorkspace({ tasks: [open, done], timeEntries: [entry] }));
+
+    const left = (await screen.findByText("Left to do")).closest('[data-part="kpi"]') as HTMLElement;
+    expect(left).toHaveTextContent("Left to do40mPlanned1h 45m");
+    const week = screen.getByRole("heading", { name: "Tracked this week" }).closest("section, div[aria-labelledby]") as HTMLElement;
+    expect(week).toHaveTextContent("Planned1h 45m");
+  });
+
+  test("the headline and the tile give one carried-over count, even when Up next is one of them", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-14T12:00:00"));
+    const old = ["a", "b"].map((c) =>
+      makeTask({ id: `${c}aaaaaaa-1111-4111-8111-111111111111`, title: `Old ${c}`, scheduled: "2026-08-10" }),
+    );
+    renderWorkspace(<Today />, emptyWorkspace({ tasks: old }));
+    expect(await screen.findByText("Nothing left for today. 2 carried over.")).toBeInTheDocument();
+    expect(screen.getByText("Carried over", { selector: "dt" }).closest('[data-part="kpi"]')).toHaveTextContent("2tasks");
+    // Up next shows the other one.
+    expect(screen.getByRole("button", { name: "1 more carried over" })).toBeInTheDocument();
+  });
+
+  test("free time leaves out what the calendar already holds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-14T12:00:00"));
+    const task = makeTask({ scheduled: "2026-08-14", minutes: 60 });
+    const offsite = {
+      id: "ev", title: "Offsite", allDay: false,
+      start: new Date("2026-08-14T15:00:00").toISOString(), end: new Date("2026-08-14T18:00:00").toISOString(),
+    };
+    renderWorkspace(<Today />, emptyWorkspace({ tasks: [task], calendarEvents: [offsite] }));
+    expect(await screen.findByText("One task left, and 4h still free in your 8h day.")).toBeInTheDocument();
+    const free = screen.getByText("Free today").closest('[data-part="kpi"]');
+    expect(free).toHaveTextContent("Free today4hDaily limit8h");
+    const schedule = screen.getByText("This afternoon").closest('[data-part="card"]');
+    expect(schedule).toHaveTextContent("12:00Write the plan1h13:00Open2h15:00Offsite3h18:00Open5h");
+  });
+
   test("the Day tab shows the timeline and no Timeline range control", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-08-14T12:00:00"));

@@ -1,8 +1,10 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import AppearanceSection from "@/components/settings/AppearanceSection";
 import ArchivedProjects from "@/components/settings/ArchivedProjects";
 import CalendarFeed from "@/components/settings/CalendarFeed";
+import DataSection from "@/components/settings/DataSection";
 import DesktopSection from "@/components/settings/DesktopSection";
 import ICloudStatus from "@/components/settings/ICloudStatus";
 import NavVisibility from "@/components/settings/NavVisibility";
@@ -12,6 +14,7 @@ import TrackingSettings from "@/components/tracking/settings/TrackingSettings";
 import Card, { CardHeader } from "@/components/ui/Card";
 import Icon, { type IconName } from "@/components/ui/Icon";
 import PageHead from "@/components/ui/PageHead";
+import { lastBackupDay } from "@/lib/backup";
 import { hasDesktopOptions } from "@/lib/desktop-options";
 import { getMacCalendarStatus } from "@/lib/mac-calendar";
 
@@ -22,6 +25,8 @@ import { getMacCalendarStatus } from "@/lib/mac-calendar";
  * job is to end up in a URL you paste into Apple Calendar.
  */
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "Settings" };
 
 function Section({
   id,
@@ -54,6 +59,8 @@ export default async function SettingsPage() {
   const icloudConfigured = Boolean(process.env.ICLOUD_APPLE_ID && process.env.ICLOUD_APP_PASSWORD);
   const macCalendar = await getMacCalendarStatus();
   const desktop = hasDesktopOptions();
+  const backupDir = process.env.DOEM_BACKUP_DIR;
+  const backups = backupDir ? { dir: backupDir, last: await lastBackupDay(backupDir) } : null;
 
   const sections = [
     { id: "appearance", label: "Appearance" },
@@ -62,6 +69,7 @@ export default async function SettingsPage() {
     { id: "projects", label: "Projects" },
     { id: "calendar", label: "Calendar feed" },
     { id: "tracking", label: "Tracking" },
+    { id: "data", label: "Your data" },
     ...(desktop ? [{ id: "desktop", label: "Desktop" }] : []),
   ];
 
@@ -101,6 +109,9 @@ export default async function SettingsPage() {
             }
           >
             <TrackingSettings />
+          </Section>
+          <Section id="data" label="Your data" icon="paper">
+            <DataSection backups={backups} />
           </Section>
           {desktop && (
             <Section id="desktop" label="Desktop" icon="bell">

@@ -3,10 +3,26 @@
 import { useEffect, useState } from "react";
 import type { ExternalEvent } from "./icloud";
 
+/** Never rejects: whatever goes wrong comes back as no events and `ok: false`. */
+export async function fetchExternalEvents(
+  startISO: string,
+  endISO: string,
+  signal: AbortSignal,
+): Promise<{ events: ExternalEvent[]; ok: boolean }> {
+  try {
+    const response = await fetch(`/api/external-events?start=${startISO}&end=${endISO}`, { signal });
+    if (!response.ok) return { events: [], ok: false };
+    const data = (await response.json()) as { events?: ExternalEvent[]; ok?: boolean };
+    return { events: data.events ?? [], ok: data.ok === true };
+  } catch {
+    return { events: [], ok: false };
+  }
+}
+
 /**
- * Imported iCloud events for a visible date range. Scoped to the calendar page
- * rather than added to `store-context`, because unlike tasks these are
- * read-only reference data that only one surface asks for.
+ * Imported events for a visible date range. Only the Calendar page needs this,
+ * because it can show any month. Everything else reads `calendarEvents` from
+ * the store.
  *
  * `ok: false` is the single degraded state — unset credentials, a dead network,
  * a CalDAV error. Callers render nothing and say nothing: a warning banner
@@ -22,17 +38,11 @@ export function useExternalEvents(startISO: string, endISO: string) {
     // A month flip mid-flight must not let the old range's response win.
     const controller = new AbortController();
 
-    fetch(`/api/external-events?start=${startISO}&end=${endISO}`, { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : { events: [], ok: false }))
-      .then((data: { events?: ExternalEvent[]; ok?: boolean }) => {
-        setEvents(data.events ?? []);
-        setOk(data.ok === true);
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setEvents([]);
-        setOk(false);
-      });
+    void fetchExternalEvents(startISO, endISO, controller.signal).then((data) => {
+      if (controller.signal.aborted) return;
+      setEvents(data.events);
+      setOk(data.ok);
+    });
 
     return () => controller.abort();
   }, [startISO, endISO]);

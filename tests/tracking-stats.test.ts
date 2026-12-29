@@ -3,16 +3,14 @@ import test, { describe } from "node:test";
 import { coveragePercent, minutesByProject } from "../lib/tracking-stats";
 import {
   accuracyByDay,
-  minutesByDay,
   planAccuracy,
-  plannedMinutesForProject,
-  rangeDays,
   sessionStats,
   sessionsByDay,
   sparkSeries,
   weekTotals,
   weekdayAverage,
 } from "../lib/tracking-stats";
+import { rangeDays } from "../lib/day-numbers";
 import type { Project, Segment, Task, TrackingSettings } from "../lib/types";
 
 const now = new Date("2026-01-01T12:00:00.000Z");
@@ -141,16 +139,6 @@ test("rangeDays is oldest first and ends at endISO", () => {
   assert.deepEqual(rangeDays("2026-03-02", 3), ["2026-02-28", "2026-03-01", "2026-03-02"]);
 });
 
-test("minutesByDay splits a segment at local midnight", () => {
-  const out = minutesByDay([seg(L(2026, 11, 10, 23, 30), L(2026, 11, 11, 0, 45))], "2026-11-11", 2, nowP9);
-  assert.deepEqual(out, [30, 45]);
-});
-
-test("minutesByDay counts a running segment up to now", () => {
-  const out = minutesByDay([seg(L(2026, 11, 11, 11, 0), undefined)], "2026-11-11", 1, nowP9);
-  assert.deepEqual(out, [60]);
-});
-
 test("sessionsByDay counts segments by start day", () => {
   const out = sessionsByDay(
     [seg(L(2026, 11, 10, 23, 30), L(2026, 11, 11, 1, 0)), seg(L(2026, 11, 11, 9, 0), L(2026, 11, 11, 10, 0))],
@@ -177,26 +165,37 @@ test("weekdayAverage skips weekends and zero days", () => {
   assert.deepEqual(weekdayAverage([0, 0, 90], "2026-11-15"), { average: 0, weekdays: 0 });
 });
 
-test("planAccuracy handles over and under estimates", () => {
-  const tasks = [tk("a", 60), tk("b", 30), tk("c", 45)];
-  const segs = [
-    seg(L(2026, 11, 11, 8, 0), L(2026, 11, 11, 8, 30), "a"), // 30 of 60 -> 0.5
-    seg(L(2026, 11, 11, 9, 0), L(2026, 11, 11, 10, 0), "b"), // 60 of 30 -> 0.5, over 30
-  ];
-  assert.deepEqual(planAccuracy(tasks, segs, nowP9), { percent: 50, overByAvg: 30 });
+const done = (id: string, minutes: number, day: number) =>
+  tk(id, minutes, { status: "done", completedAt: L(2026, 11, day, 11, 0) });
+
+test("planAccuracy scores each finished task on all its time", () => {
+  const tasks = [done("a", 60, 11), done("b", 30, 11), done("c", 45, 11), done("free", 0, 11)];
+  const spent = new Map([["a", 30], ["b", 60], ["free", 20]]); // 0.5, 0.5 and 30 over, nothing on c
+  assert.deepEqual(planAccuracy(tasks, spent, "2026-11-11", "2026-11-11"), { percent: 50, overByAvg: 30 });
 });
 
-test("planAccuracy is null with no qualifying task", () => {
-  assert.deepEqual(planAccuracy([tk("a", 0)], [seg(L(2026, 11, 11, 8, 0), L(2026, 11, 11, 9, 0), "a")], nowP9), {
-    percent: null,
-    overByAvg: 0,
-  });
-  assert.equal(planAccuracy([tk("a", 30)], [], nowP9).percent, null);
+test("starting a task does not lower planAccuracy", () => {
+  const spent = new Map([["a", 60], ["b", 1]]);
+  const before = planAccuracy([done("a", 60, 11)], spent, "2026-11-05", "2026-11-11");
+  assert.deepEqual(before, { percent: 100, overByAvg: 0 });
+  assert.deepEqual(planAccuracy([done("a", 60, 11), tk("b", 60)], spent, "2026-11-05", "2026-11-11"), before);
 });
 
-test("accuracyByDay is 0 on a day without a qualifying task", () => {
-  const out = accuracyByDay([tk("a", 60)], [seg(L(2026, 11, 11, 8, 0), L(2026, 11, 11, 9, 0), "a")], "2026-11-11", 2, nowP9);
-  assert.deepEqual(out, [0, 100]);
+test("planAccuracy counts tasks finished in the period only, and is null with none", () => {
+  const spent = new Map([["a", 60], ["b", 30]]);
+  const tasks = [done("a", 60, 11), done("b", 60, 4)];
+  assert.equal(planAccuracy(tasks, spent, "2026-11-05", "2026-11-11").percent, 100);
+  assert.deepEqual(planAccuracy([tk("a", 60)], spent, "2026-11-05", "2026-11-11"), { percent: null, overByAvg: 0 });
+});
+
+test("planAccuracy skips tasks nobody estimated", () => {
+  const spent = new Map([["a", 60], ["b", 90]]);
+  const tasks = [done("a", 60, 11), { ...done("b", 30, 11), noEstimate: true }];
+  assert.deepEqual(planAccuracy(tasks, spent, "2026-11-11", "2026-11-11"), { percent: 100, overByAvg: 0 });
+});
+
+test("accuracyByDay goes by the day a task was finished, 0 on a day with none", () => {
+  assert.deepEqual(accuracyByDay([done("a", 60, 11)], new Map([["a", 45]]), "2026-11-11", 2), [0, 75]);
 });
 
 test("sessionStats reports count and longest", () => {
@@ -205,18 +204,6 @@ test("sessionStats reports count and longest", () => {
     nowP9,
   );
   assert.deepEqual(out, { count: 2, longest: 60 });
-});
-
-test("plannedMinutesForProject filters by project, range and trash; null means no project", () => {
-  const tasks = [
-    tk("a", 30, { projectId: "p1" }),
-    tk("b", 20),
-    tk("c", 40, { projectId: "p1", scheduled: "2026-11-20" }),
-    tk("d", 10, { status: "trashed" }),
-    tk("e", 15, { scheduled: null }),
-  ];
-  assert.equal(plannedMinutesForProject(tasks, "p1", "2026-11-09", "2026-11-15"), 30);
-  assert.equal(plannedMinutesForProject(tasks, null, "2026-11-09", "2026-11-15"), 20);
 });
 
 test("sparkSeries averages consecutive buckets", () => {

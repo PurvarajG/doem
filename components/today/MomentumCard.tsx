@@ -3,14 +3,16 @@ import Caption from "@/components/ui/Caption";
 import Card from "@/components/ui/Card";
 import Icon from "@/components/ui/Icon";
 import Ticks from "@/components/ui/Ticks";
-import { fmtDate } from "@/lib/format";
+import { fmt, fmtDate } from "@/lib/format";
 
 export default function MomentumCard({
   data,
   todayISO,
+  trackedToday,
 }: {
   data: Momentum;
   todayISO: string;
+  trackedToday: number;
 }) {
   return (
     <Card aria-labelledby="momentum-heading" clip>
@@ -51,7 +53,7 @@ export default function MomentumCard({
         </div>
       </div>
       <p className="px-4 py-3 text-secondary text-ink-3 shadow-hairline-top">
-        {data.foot ?? "Nothing tracked yet today."}
+        {data.foot ?? (trackedToday > 0 ? `${fmt(trackedToday)} tracked today.` : "Nothing tracked yet today.")}
       </p>
     </Card>
   );

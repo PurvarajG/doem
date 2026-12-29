@@ -1,6 +1,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import ProjectPage from "@/app/projects/[id]/page";
+import { TasksProvider } from "@/lib/store-context";
 import { emptyWorkspace, makeProject, makeStages, makeTask, renderWorkspace } from "./harness";
 
 const replace = vi.fn();
@@ -17,7 +18,7 @@ const project = makeProject({ name: "  website" });
 const stages = makeStages(project.id);
 
 function mount() {
-  renderWorkspace(
+  return renderWorkspace(
     <ProjectPage />,
     emptyWorkspace({
       projects: [project],
@@ -44,7 +45,26 @@ describe("project page", () => {
     const logo = screen.getByText("W");
     expect(logo.className).toContain("size-10");
     expect(logo.className).toContain("text-logo");
-    expect(screen.getByText("2 open tasks across 4 lanes.")).toBeInTheDocument();
+    expect(screen.getByText("2 open tasks across 4 columns.")).toBeInTheDocument();
+  });
+
+  test("the window is titled with the project's name", async () => {
+    mount();
+    await screen.findByRole("heading", { level: 1 });
+    expect(document.title).toBe("website · Doem");
+  });
+
+  test("switching the view, which makes Next write its own title again, keeps the name", async () => {
+    const view = mount();
+    await screen.findByRole("heading", { level: 1 });
+    document.title = "Project · Doem";
+    query = "view=list";
+    view.rerender(
+      <TasksProvider>
+        <ProjectPage />
+      </TasksProvider>,
+    );
+    expect(document.title).toBe("website · Doem");
   });
 
   test("opens on Board, and List sets ?view=list", async () => {

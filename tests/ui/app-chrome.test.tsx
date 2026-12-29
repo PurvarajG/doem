@@ -1,6 +1,9 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AppChrome, { useSidebarCollapsed } from "@/components/AppChrome";
+import { useTasks } from "@/lib/store-context";
+import { emptyWorkspace, makeTask, renderWorkspace } from "./harness";
 
 let pathname = "/";
 vi.mock("next/navigation", () => ({
@@ -88,6 +91,98 @@ describe("AppChrome glass shell", () => {
     const main = container.querySelector('[data-part="main"]');
     expect(main).not.toBeNull();
     expect(main).toHaveClass("rounded-panel", "bg-surface", "m-2", "ml-0");
+  });
+});
+
+describe("AppChrome feedback bars", () => {
+  const task = makeTask();
+  const message = "A task needs a title";
+  const revert = vi.fn();
+
+  /** Stands in for the page: the real store, inside the chrome's own provider. */
+  function Probe() {
+    const { openTask, patchTask, offerUndo } = useTasks();
+    return (
+      <>
+        <button onClick={() => openTask(task.id)}>Open it</button>
+        <button onClick={() => void patchTask(task.id, { title: "Renamed" })}>Fail a save</button>
+        <button onClick={() => offerUndo("Task deleted", revert)}>Offer undo</button>
+      </>
+    );
+  }
+
+  function setup() {
+    revert.mockClear();
+    const view = renderWorkspace(
+      <AppChrome>
+        <Probe />
+      </AppChrome>,
+      emptyWorkspace({ tasks: [task] }),
+    );
+    const failSave = async () => {
+      view.mock.failNext(`/api/tasks/${task.id}`, 400, message);
+      await userEvent.click(screen.getByRole("button", { name: "Fail a save" }));
+      return screen.findByText(message);
+    };
+    const openPanel = async () => {
+      // The workspace has to have loaded before the panel can find the task.
+      await userEvent.click(screen.getByRole("button", { name: "Open it" }));
+      return screen.findByRole("dialog", { name: "Task" });
+    };
+    return { ...view, failSave, openPanel };
+  }
+
+  const windowRoot = () => document.querySelector('[data-part="window"]') as HTMLElement;
+  const follows = (later: Element, earlier: Element) =>
+    Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it("the bars stand after the task panel, outside the window", async () => {
+    const { failSave, openPanel } = setup();
+    await openPanel();
+    const error = await failSave();
+    await userEvent.click(screen.getByRole("button", { name: "Offer undo" }));
+    const undo = screen.getByText("Task deleted");
+    const panel = document.querySelector("[data-side-panel]") as HTMLElement;
+
+    expect(panel).not.toBeNull();
+    for (const bar of [error, undo]) {
+      expect(windowRoot()).not.toContainElement(bar);
+      expect(follows(bar, panel)).toBe(true);
+    }
+    expect(follows(undo, error)).toBe(true);
+  });
+
+  it("an error is the same single element before and after the panel opens", async () => {
+    const { failSave, openPanel } = setup();
+    const before = await failSave();
+    expect(windowRoot()).not.toContainElement(before);
+
+    await openPanel();
+    expect(document.querySelector("[data-side-panel]")).not.toBeNull();
+    expect(screen.getAllByText(message)).toEqual([before]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.queryByRole("dialog", { name: "Task" })).toBeNull();
+    expect(screen.getAllByText(message)).toEqual([before]);
+  });
+
+  it("Dismiss and Undo leave the open panel alone", async () => {
+    const { failSave, openPanel } = setup();
+    const panel = await openPanel();
+    await failSave();
+    await userEvent.click(screen.getByRole("button", { name: "Offer undo" }));
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    const undo = screen.getByRole("button", { name: "Undo" });
+    // Outside the window's own layer is what lets a click reach them over the scrim.
+    for (const button of [dismiss, undo]) expect(windowRoot()).not.toContainElement(button);
+
+    await userEvent.click(dismiss);
+    expect(screen.queryByText(message)).toBeNull();
+    expect(panel).toBeInTheDocument();
+
+    await userEvent.click(undo);
+    await waitFor(() => expect(revert).toHaveBeenCalledTimes(1));
+    expect(panel).toBeInTheDocument();
   });
 });
 

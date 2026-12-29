@@ -65,7 +65,7 @@ describe("shared task detail panel", () => {
     });
   });
 
-  test("a failed edit rolls back and surfaces the server's message", async () => {
+  test("a failed edit surfaces the server's message and keeps the text", async () => {
     const { task, workspace } = surface();
     const { mock } = renderWorkspace(<Surface task={task} />, workspace);
 
@@ -77,8 +77,7 @@ describe("shared task detail panel", () => {
     await userEvent.tab();
 
     expect(await screen.findByText("A task needs a title")).toBeInTheDocument();
-    // The row still shows the pre-edit task, because the patch was reverted.
-    await waitFor(() => expect(screen.getByLabelText("Notes")).toHaveValue(""));
+    expect(screen.getByLabelText("Notes")).toHaveValue("Some notes");
   });
 
   test("changing project clears the column when the project is removed", async () => {
@@ -156,6 +155,17 @@ describe("shared task detail panel", () => {
     }
   });
 
+  test("an estimate nobody gave says so, and 30m can still be chosen", async () => {
+    const { dialog, mock, task } = await openPanel({ minutes: 30, noEstimate: true });
+    expect(within(dialog).getByText("Not set. Planned as 30m.")).toBeInTheDocument();
+    const chip = within(dialog).getByRole("button", { name: "30m" });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(chip);
+    await waitFor(() =>
+      expect(mock.calls).toContainEqual({ url: `/api/tasks/${task.id}`, method: "PATCH", body: { minutes: 30 } }),
+    );
+  });
+
   test("Column is hidden when there is no project", async () => {
     const { dialog } = await openPanel({}, false);
     expect(within(dialog).queryByLabelText("Column")).not.toBeInTheDocument();
@@ -205,6 +215,18 @@ describe("shared task detail panel", () => {
     );
   });
 
+  test("Never sends null, so the server clears the repeat", async () => {
+    const { dialog, mock, task } = await openPanel({ recurrence: { freq: "weekly", interval: 1 } });
+    await userEvent.selectOptions(within(dialog).getByLabelText("Repeat"), "");
+    await waitFor(() =>
+      expect(mock.calls).toContainEqual({
+        url: `/api/tasks/${task.id}`,
+        method: "PATCH",
+        body: { recurrence: null },
+      }),
+    );
+  });
+
   test("choosing a Repeat on a task with no recurrence starts at interval 1", async () => {
     const { dialog, mock, task } = await openPanel();
     await userEvent.click(within(dialog).getByRole("button", { name: "More" }));
@@ -222,7 +244,9 @@ describe("shared task detail panel", () => {
     const { dialog, mock, task } = await openPanel();
     await userEvent.click(within(dialog).getByRole("button", { name: "More" }));
     fireEvent.change(within(dialog).getByLabelText("Hide until"), { target: { value: "2026-03-05" } });
+    fireEvent.blur(within(dialog).getByLabelText("Hide until"));
     fireEvent.change(within(dialog).getByLabelText("Expires"), { target: { value: "2026-03-09" } });
+    fireEvent.blur(within(dialog).getByLabelText("Expires"));
     await waitFor(() => {
       expect(mock.calls).toContainEqual({
         url: `/api/tasks/${task.id}`,

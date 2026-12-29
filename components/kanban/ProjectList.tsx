@@ -56,7 +56,8 @@ function StageCard({ stage, tasks, todayISO }: { stage: ProjectStage; tasks: Tas
 }
 
 export default function ProjectList({ project, todayISO }: { project: Project; todayISO: string }) {
-  const { tasks, stagesFor } = useTasks();
+  const { placed, stagesFor } = useTasks();
+  const { tasks } = placed;
   const stages = stagesFor(project.id);
 
   const byStage = useMemo(() => {

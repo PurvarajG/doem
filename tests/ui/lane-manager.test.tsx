@@ -32,9 +32,9 @@ const created = {
 };
 
 async function addReview() {
-  await userEvent.click(await screen.findByRole("button", { name: "Add lane" }));
-  const dialog = screen.getByRole("dialog", { name: "Add a lane" });
-  await userEvent.type(within(dialog).getByLabelText("Lane name"), "Review");
+  await userEvent.click(await screen.findByRole("button", { name: "Add column" }));
+  const dialog = screen.getByRole("dialog", { name: "Add a column" });
+  await userEvent.type(within(dialog).getByLabelText("Column name"), "Review");
   await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
 }
 
@@ -86,7 +86,7 @@ describe("LaneManager", () => {
     const { mock } = setup();
     await userEvent.click(await screen.findByRole("button", { name: "Rename Blocked" }));
     const dialog = screen.getByRole("dialog", { name: 'Rename "Blocked"' });
-    const input = within(dialog).getByLabelText("Lane name");
+    const input = within(dialog).getByLabelText("Column name");
     await userEvent.clear(input);
     await userEvent.type(input, "Waiting");
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));

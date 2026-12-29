@@ -41,7 +41,7 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: { default: "Today", template: TITLE_TEMPLATE },
+  title: { default: "Doem", template: TITLE_TEMPLATE },
   description: "What you're actually doing today, and whether it fits.",
 };
 

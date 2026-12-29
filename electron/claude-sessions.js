@@ -49,7 +49,8 @@ function promptText(message) {
   return clean.slice(0, PROMPT_MAX);
 }
 
-async function readSession(file, folderName, since, now) {
+async function readSession(file, folderName, since, now, signal) {
+  if (signal?.aborted) return null;
   let firstMs = null;
   let lastMs = null;
   let lastLine = null;
@@ -58,10 +59,19 @@ async function readSession(file, folderName, since, now) {
   let sessionId = null;
   let lastPrompt = "";
 
-  const stream = fs.createReadStream(file, { flags: "r", encoding: "utf8" });
+  const handle = await fs.promises.open(file, "r");
+  if (signal?.aborted) {
+    await handle.close();
+    return null;
+  }
+  const stream = handle.createReadStream({ flags: "r", encoding: "utf8", autoClose: false });
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  const cancel = () => { rl.close(); stream.destroy(); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  if (signal?.aborted) cancel();
   try {
     for await (const line of rl) {
+      if (signal?.aborted) return null;
       if (!line.trim()) continue;
       let obj;
       try {
@@ -89,11 +99,13 @@ async function readSession(file, folderName, since, now) {
       }
     }
   } finally {
+    signal?.removeEventListener("abort", cancel);
     rl.close();
     stream.destroy();
+    await handle.close();
   }
 
-  if (firstMs === null || lastMs === null) return null;
+  if (signal?.aborted || firstMs === null || lastMs === null) return null;
   const projectPath = cwd || folderName;
   const waiting =
     !!lastLine &&
@@ -113,7 +125,8 @@ async function readSession(file, folderName, since, now) {
   };
 }
 
-async function scanClaudeSessions({ root, since, now, maxFiles = 200 }) {
+async function scanClaudeSessions({ root, since, now, maxFiles = 200, signal }) {
+  if (signal?.aborted) return [];
   const candidates = [];
   let folders;
   try {
@@ -122,16 +135,20 @@ async function scanClaudeSessions({ root, since, now, maxFiles = 200 }) {
     return [];
   }
   for (const folder of folders) {
+    if (signal?.aborted) return [];
     try {
       const dir = path.join(root, folder);
       const dirStat = await fs.promises.lstat(dir);
+      if (signal?.aborted) return [];
       if (!dirStat.isDirectory()) continue;
       const names = await fs.promises.readdir(dir);
       for (const name of names) {
+        if (signal?.aborted) return [];
         if (!name.endsWith(".jsonl")) continue;
         try {
           const file = path.join(dir, name);
           const st = await fs.promises.stat(file);
+          if (signal?.aborted) return [];
           if (!st.isFile() || st.mtime.getTime() < since.getTime()) continue;
           candidates.push({ file, folder, mtime: st.mtime.getTime() });
         } catch {
@@ -142,17 +159,21 @@ async function scanClaudeSessions({ root, since, now, maxFiles = 200 }) {
       // folder vanished or unreadable: skip
     }
   }
+  if (signal?.aborted) return [];
   candidates.sort((a, b) => b.mtime - a.mtime);
 
   const sessions = [];
   for (const c of candidates.slice(0, maxFiles)) {
+    if (signal?.aborted) return [];
     try {
-      const s = await readSession(c.file, c.folder, since, now);
+      const s = await readSession(c.file, c.folder, since, now, signal);
+      if (signal?.aborted) return [];
       if (s) sessions.push(s);
     } catch {
       // skip this file
     }
   }
+  if (signal?.aborted) return [];
   sessions.sort((a, b) => Date.parse(b.lastMessageAt) - Date.parse(a.lastMessageAt));
   return sessions;
 }

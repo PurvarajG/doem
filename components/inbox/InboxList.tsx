@@ -41,7 +41,7 @@ export default function InboxList({
               </div>
               <ul className="task-list px-2 pb-2">
                 {g.tasks.map((t) => (
-                  <InboxRow key={t.id} task={t} todayISO={todayISO} />
+                  <InboxRow key={t.id} task={t} todayISO={todayISO} showActions />
                 ))}
               </ul>
             </div>

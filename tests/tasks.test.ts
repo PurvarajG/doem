@@ -112,6 +112,19 @@ test("a recurring task with from: done schedules the next one a week from today"
   assert.equal(result?.next?.scheduled, addDays(today, 7));
 });
 
+test("finishing a month-end task twice keeps the 31st", async () => {
+  // Far in the future: the next copy is always after today.
+  const t = await task({ scheduled: "2099-01-31", recurrence: { freq: "monthly", interval: 1 } });
+
+  const february = (await db.store.completeTask(t.id))?.next;
+  assert.equal(february?.scheduled, "2099-02-28");
+  assert.equal(february?.recurrence?.day, 31);
+
+  const march = (await db.store.completeTask(february!.id))?.next;
+  assert.equal(march?.scheduled, "2099-03-31");
+  assert.equal(march?.recurrence?.day, undefined);
+});
+
 test("a task with no project completes without needing a column", async () => {
   const t = await task();
   const result = await db.store.completeTask(t.id);
@@ -162,12 +175,10 @@ test("patching only the finish date on an existing complex task is validated aga
   assert.equal(extended?.finishDate, "2026-03-10");
 });
 
-test("moving scheduled past an existing finish date is refused", async () => {
+test("moving scheduled past an existing finish date moves the finish with it", async () => {
   const t = await task({ isComplex: true, finishDate: "2026-03-05" });
-  await assert.rejects(
-    () => db.store.updateTask(t.id, { scheduled: "2026-03-10" }),
-    TaskInvariantError,
-  );
+  const moved = await db.store.updateTask(t.id, { scheduled: "2026-03-10" });
+  assert.equal(moved?.finishDate, "2026-03-14");
 });
 
 test("deleting a project leaves its tasks intact but unassigned", async () => {
@@ -474,4 +485,144 @@ test("reordering downward inside the Done lane lands where the board shows it", 
   assert.deepEqual(done.map((x) => x.title), ["A", "B", "X", "C"]);
   assert.deepEqual(done.map((x) => x.boardOrder), [0, 1, 2, 3]);
   assert.ok(done.every((x) => x.status === "done"));
+});
+
+test("editing, moving, committing, keeping and subtasks each record when a task was last touched", async () => {
+  const day = "2026-06-01";
+  const touches: [string, (id: string) => Promise<unknown>][] = [
+    ["edit", (id) => db.store.updateTask(id, { title: "New words" })],
+    ["keep", (id) => db.store.updateTask(id, {})],
+    ["reschedule", (id) => db.store.rescheduleTasks([id], day)],
+    ["commit", (id) => db.store.commitTask(id, day)],
+    ["subtask", (id) => db.store.addSubtask(id, "Step one")],
+  ];
+  for (const [name, touch] of touches) {
+    const t = await task();
+    assert.equal(t.touchedAt, undefined, name);
+    await touch(t.id);
+    assert.ok((await db.store.getTask(t.id))?.touchedAt, name);
+  }
+});
+
+test("ticking and removing a subtask touch its task; reordering a list touches nothing", async () => {
+  const t = await task();
+  const sub = await db.store.addSubtask(t.id, "Step");
+  const forget = () => db.query(`update tasks set touched_at = null where id = $1`, [t.id]);
+  await forget();
+  await db.store.updateSubtask(sub.id, { done: true });
+  assert.ok((await db.store.getTask(t.id))?.touchedAt);
+  await forget();
+  await db.store.deleteSubtask(sub.id);
+  assert.ok((await db.store.getTask(t.id))?.touchedAt);
+  await forget();
+  await db.store.reorderTasks([t.id]);
+  assert.equal((await db.store.getTask(t.id))?.touchedAt, undefined);
+});
+
+// ── What the next copy of a repeating task takes with it ─────────────────────
+
+test("the next copy of a repeating task keeps its checklist, unticked", async () => {
+  const t = await task({ scheduled: "2099-03-02", recurrence: WEEKLY });
+  const one = await db.store.addSubtask(t.id, "One");
+  await db.store.addSubtask(t.id, "Two");
+  await db.store.updateSubtask(one.id, { done: true });
+
+  const result = await db.store.completeTask(t.id);
+  const checklist = (subtasks: { title: string; done: boolean }[] = []) =>
+    subtasks.map((s) => [s.title, s.done]);
+  assert.deepEqual(checklist(result?.next?.subtasks), [["One", false], ["Two", false]]);
+  assert.deepEqual(checklist(result?.task.subtasks), [["One", true], ["Two", false]]);
+});
+
+test("and spans the same days", async () => {
+  const t = await task({
+    scheduled: "2099-03-02",
+    isComplex: true,
+    finishDate: "2099-03-04",
+    recurrence: WEEKLY,
+  });
+
+  const next = (await db.store.completeTask(t.id))?.next;
+  assert.equal(next?.scheduled, "2099-03-09");
+  assert.equal(next?.isComplex, true);
+  assert.equal(next?.finishDate, "2099-03-11");
+});
+
+test("hide until moves along, and an expiry is left behind", async () => {
+  const copyOf = async (startOn: string) => {
+    const t = await task({
+      scheduled: "2099-03-02",
+      startOn,
+      expiresOn: "2099-03-05",
+      recurrence: WEEKLY,
+    });
+    return (await db.store.completeTask(t.id))?.next;
+  };
+
+  const early = await copyOf("2099-02-28");
+  assert.equal(early?.startOn, "2099-03-07");
+  assert.equal(early?.expiresOn, undefined);
+
+  assert.equal((await copyOf("2099-03-02"))?.startOn, "2099-03-09", "hidden until its own day");
+  assert.equal((await copyOf("2099-03-04"))?.startOn, undefined, "would hide the copy on its day");
+});
+
+test("dragging into Done copies the checklist too", async () => {
+  const { project, stages } = await db.store.addProject({ name: "Drag checklist" });
+  const t = await task({ title: "Drag list weekly", projectId: project.id, recurrence: WEEKLY });
+  await db.store.addSubtask(t.id, "Step");
+
+  await db.store.moveTaskToStage(t.id, stages[3].id, 0);
+  const [next] = await successors("Drag list weekly", t.id);
+  assert.deepEqual(next?.subtasks.map((s) => s.title), ["Step"]);
+});
+
+test("reopening removes the copy and its checklist", async () => {
+  const t = await task({ recurrence: WEEKLY });
+  await db.store.addSubtask(t.id, "Step");
+  const copy = (await db.store.completeTask(t.id))!.next!;
+  const rows = async () =>
+    (
+      await db.query<{ n: number }>(
+        `select count(*)::int as n from subtasks where task_id = $1`,
+        [copy.id],
+      )
+    )[0].n;
+  assert.equal(await rows(), 1);
+
+  await db.store.reopenTask(t.id);
+  assert.equal(await rows(), 0);
+});
+
+test("a new date takes a task out of the day it was committed to", async () => {
+  const t = await task({ committedOn: "2026-03-01" });
+
+  const moved = await db.store.updateTask(t.id, { scheduled: "2026-03-05" });
+  assert.equal(moved?.committedOn, undefined);
+});
+
+test("a commitment that still fits the task's days is kept", async () => {
+  const span = await task({ isComplex: true, finishDate: "2026-03-05", committedOn: "2026-03-03" });
+  const later = await db.store.updateTask(span.id, { scheduled: "2026-03-02" });
+  assert.equal(later?.committedOn, "2026-03-03");
+
+  const away = await db.store.updateTask(span.id, { scheduled: "2026-03-09", finishDate: "2026-03-12" });
+  assert.equal(away?.committedOn, undefined);
+
+  // Committed to another day than its date (Wrap up does this): it stays until the date changes.
+  const ahead = await task({ committedOn: "2026-03-02" });
+  const same = await db.store.updateTask(ahead.id, { scheduled: "2026-03-01" });
+  assert.equal(same?.committedOn, "2026-03-02");
+
+  // The days are the ones the row ends up with, not the ones it had.
+  const shrunk = await task({ isComplex: true, finishDate: "2026-03-05", committedOn: "2026-03-03" });
+  const oneDay = await db.store.updateTask(shrunk.id, { scheduled: "2026-03-02", isComplex: false });
+  assert.equal(oneDay?.committedOn, undefined);
+});
+
+test("a patch that names the commitment is obeyed", async () => {
+  const t = await task({ committedOn: "2026-03-01" });
+
+  const moved = await db.store.updateTask(t.id, { scheduled: "2026-03-05", committedOn: "2026-03-01" });
+  assert.equal(moved?.committedOn, "2026-03-01");
 });

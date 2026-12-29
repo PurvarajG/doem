@@ -28,7 +28,7 @@ export default function InboxTriage({ todayISO }: { todayISO: string }): React.R
       {ready && inbox.length > 0 && (
         <ul className="task-list px-2 pb-2">
           {inbox.map((t) => (
-            <InboxRow key={t.id} task={t} todayISO={todayISO} />
+            <InboxRow key={t.id} task={t} todayISO={todayISO} showActions />
           ))}
         </ul>
       )}

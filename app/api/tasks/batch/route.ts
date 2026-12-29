@@ -14,8 +14,9 @@ export async function POST(request: Request) {
     const fallback = v.optionalNullableIsoDate(b.defaultScheduled, "defaultScheduled");
     const { dateOrder } = await store.getTrackingSettings();
 
+    const projects = await store.listProjects();
     const inputs = [];
-    for (const item of b.items) inputs.push((await toInput(item, { dateOrder, fallback })).input);
+    for (const item of b.items) inputs.push((await toInput(item, { dateOrder, projects, fallback })).input);
     return store.addTasks(inputs);
   }, 201);
 }

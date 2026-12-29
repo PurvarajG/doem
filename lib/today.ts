@@ -1,7 +1,8 @@
+import { dayRoom, leftOn, minutesByTask, plannedMinutes, tasksOn, type DayData } from "./day-numbers";
 import { fmt, fmtTime, rank } from "./format";
 import { isHiddenUntil, rankSuggestions, suggest, type Suggestion } from "./next";
 import { addDays, toISODate } from "./parse";
-import { DAY_END_HOUR, type Task, type TimeEntry, type TrackingSettings } from "./types";
+import { DAY_END_HOUR, type Task, type TrackingSettings } from "./types";
 
 export type TodayLayout = {
   upNext: Suggestion | null;
@@ -72,7 +73,13 @@ export function layoutToday(
 export type Capacity = {
   endHour: number;
   endLabel: string;
-  minutesLeft: number;
+  /** How much planned work today can still hold. */
+  roomMinutes: number;
+  /** The planning limit when that decides the room, null when the clock does. */
+  limitMinutes: number | null;
+  /** How many open tasks are on today. Carried-over ones are not. */
+  taskCount: number;
+  /** What those tasks still need. */
   plannedMinutes: number;
   committedMinutes: number;
   freeMinutes: number;
@@ -84,32 +91,31 @@ export function capacity(
   tasks: Task[],
   todayISO: string,
   now: Date,
-  settings: Pick<TrackingSettings, "wakingEndHour"> | null,
+  settings: (Pick<TrackingSettings, "wakingEndHour" | "planMinutes"> & { wakingStartHour?: number }) | null,
+  data: DayData = {},
 ): Capacity {
   const endHour = settings?.wakingEndHour ?? DAY_END_HOUR;
   const endLabel = fmtTime(`${String(endHour).padStart(2, "0")}:00`);
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), endHour, 0, 0, 0);
-  const minutesLeft = Math.max(0, Math.round((end.getTime() - now.getTime()) / 60_000));
+  const { minutes: roomMinutes, limitMinutes } = dayRoom(todayISO, now, settings, data);
   const dayDone = now.getTime() >= end.getTime();
 
-  let plannedMinutes = 0;
-  let committedMinutes = 0;
-  for (const t of tasks) {
-    if (t.status !== "open") continue;
-    const isCommitted = t.committedOn === todayISO;
-    if (isCommitted) committedMinutes += t.minutes;
-    if (isCommitted || isPlanned(t, todayISO)) plannedMinutes += t.minutes;
-  }
-  const freeMinutes = Math.max(0, minutesLeft - plannedMinutes);
+  const spent = minutesByTask(data.entries ?? [], now);
+  const planned = plannedMinutes(tasks, todayISO, todayISO, spent);
+  const committedMinutes = tasks
+    .filter((t) => t.committedOn === todayISO)
+    .reduce((sum, t) => sum + leftOn(t, todayISO, todayISO, spent), 0);
   return {
     endHour,
     endLabel,
-    minutesLeft,
-    plannedMinutes,
+    roomMinutes,
+    limitMinutes,
+    taskCount: tasksOn(tasks, todayISO, todayISO).length,
+    plannedMinutes: planned,
     committedMinutes,
-    freeMinutes,
+    freeMinutes: Math.max(0, roomMinutes - planned),
     dayDone,
-    over: !dayDone && plannedMinutes > minutesLeft,
+    over: !dayDone && planned > roomMinutes,
   };
 }
 
@@ -120,15 +126,26 @@ function countPhrase(n: number): string {
   return `${n <= 10 ? COUNT_WORDS[n] : n} tasks`;
 }
 
-/** How far the planned work overshoots the time left. The Free today KPI and the headline both read this. */
+/** How far the planned work overshoots the room today. The Free today KPI and the headline both read this. */
 export function overBy(cap: Capacity): number {
-  return Math.max(0, cap.plannedMinutes - cap.minutesLeft);
+  return Math.max(0, cap.plannedMinutes - cap.roomMinutes);
 }
 
-export function headline(openCount: number, cap: Capacity): string {
+/** Counts the tasks its free time is based on. Carried-over ones take no time today, so they stand apart. */
+export function headline(cap: Capacity, carriedCount = 0): string {
   if (cap.dayDone) return "Day's done.";
-  if (openCount <= 0) return "Nothing left for today.";
-  const count = countPhrase(openCount);
+  const today = todayLine(cap);
+  return carriedCount > 0 ? `${today} ${carriedCount} carried over.` : today;
+}
+
+function todayLine(cap: Capacity): string {
+  if (cap.taskCount === 0) return "Nothing left for today.";
+  const count = countPhrase(cap.taskCount);
+  if (cap.limitMinutes !== null) {
+    const day = `your ${fmt(cap.limitMinutes)} day`;
+    if (cap.over) return `${count} left, over ${day} by ${fmt(overBy(cap))}.`;
+    return `${count} left, and ${fmt(cap.freeMinutes)} still free in ${day}.`;
+  }
   if (cap.over) return `${count} left, over by ${fmt(overBy(cap))} before ${cap.endLabel}.`;
   return `${count} left, and ${fmt(cap.freeMinutes)} still free before ${cap.endLabel}.`;
 }
@@ -140,29 +157,6 @@ export function isInbox(t: Task, todayISO: string): boolean {
 
 export function inboxCount(tasks: Task[], todayISO: string): number {
   return tasks.filter((t) => isInbox(t, todayISO)).length;
-}
-
-function dayRange(endISO: string, days: number): string[] {
-  return Array.from({ length: Math.max(0, days) }, (_, i) => addDays(endISO, i - (days - 1)));
-}
-
-export function plannedByDay(tasks: Task[], endISO: string, days: number): number[] {
-  const totals = new Map<string, number>();
-  for (const t of tasks) {
-    if (t.status === "trashed" || t.scheduled === null) continue;
-    totals.set(t.scheduled, (totals.get(t.scheduled) ?? 0) + t.minutes);
-  }
-  return dayRange(endISO, days).map((d) => totals.get(d) ?? 0);
-}
-
-export function trackedByDay(entries: TimeEntry[], endISO: string, days: number): number[] {
-  const totals = new Map<string, number>();
-  for (const e of entries) {
-    if (!e.endedAt || e.minutes === undefined) continue;
-    const d = toISODate(new Date(e.startedAt));
-    totals.set(d, (totals.get(d) ?? 0) + e.minutes);
-  }
-  return dayRange(endISO, days).map((d) => totals.get(d) ?? 0);
 }
 
 export function weekDays(todayISO: string): string[] {

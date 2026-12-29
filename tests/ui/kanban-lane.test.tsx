@@ -93,8 +93,8 @@ describe("kanban lane", () => {
   test("a lane has no options menu, only the add button", async () => {
     lane(active, []);
     await screen.findByRole("button", { name: "Add a task to In Progress" });
-    expect(screen.queryByRole("button", { name: "In Progress lane options" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /lane options/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "In Progress column options" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /column options/ })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("⋯");
   });
 

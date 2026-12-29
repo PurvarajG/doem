@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Tour from "@/components/Tour";
@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
 
 type Store = {
   projects: { id: string; name: string; archived: boolean }[];
-  tasks: { id: string; committedOn?: string }[];
+  tasks: { id: string; committedOn?: string; scheduled?: string | null }[];
   running: { taskId: string } | null;
 };
 let store: Store;
@@ -44,7 +44,7 @@ async function open() {
   const user = userEvent.setup();
   const view = render(<Tour />);
   act(() => startTour());
-  await screen.findByRole("region", { name: "Welcome to Doem" });
+  await screen.findByRole("region", { name: "The daily loop" });
   return { user, ...view };
 }
 
@@ -53,7 +53,7 @@ describe("Tour", () => {
     render(<Tour />);
     expect(screen.queryByRole("region")).toBeNull();
     act(() => startTour());
-    expect(await screen.findByRole("region", { name: "Welcome to Doem" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "The daily loop" })).toBeInTheDocument();
     expect(screen.getByText(`1 of ${TOUR.length}`)).toBeInTheDocument();
     // The app turns task shortcuts off under any dialog; the tour must not be one.
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -99,7 +99,39 @@ describe("Tour", () => {
     const { user } = await open();
     await user.click(screen.getByRole("button", { name: "Start" }));
     await user.click(await screen.findByRole("button", { name: "Back" }));
-    expect(await screen.findByRole("region", { name: "Welcome to Doem" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "The daily loop" })).toBeInTheDocument();
+  });
+
+  test("the sorting step leaves the task open to the pointer, and a day moves the tour on", async () => {
+    pathname = "/inbox";
+    window.history.pushState({}, "", "/inbox");
+    const list = anchor("data-tour", "inbox-list");
+    const row = document.createElement("div");
+    row.setAttribute("data-task-id", "a");
+    row.getBoundingClientRect = list.getBoundingClientRect;
+    row.scrollIntoView = () => {};
+    list.append(row);
+    const { rerender } = render(<Tour />);
+    act(() => startTour("sort"));
+    const card = await screen.findByRole("region", { name: "Give each task a day" });
+    expect(card).toHaveTextContent("Try it: Point at this task and press Y");
+    // Out of any text field, where Y would only be typed.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveFocus());
+    // Four panes around the task, none over it.
+    expect(document.querySelectorAll('[data-testid="tour"] > .pointer-events-auto.fixed:not(section)')).toHaveLength(4);
+    store = { ...store, tasks: [{ id: "a", scheduled: "2026-12-25" }] };
+    rerender(<Tour />);
+    expect(screen.getByText("Done. On to the next step.")).toBeInTheDocument();
+  });
+
+  test("with no task to act on, it asks for nothing and Next has the focus", async () => {
+    pathname = "/";
+    render(<Tour />);
+    act(() => startTour("commit"));
+    const card = await screen.findByRole("region", { name: "Commit to a few" }, { timeout: 4000 });
+    expect(card).not.toHaveTextContent("Try it");
+    expect(card).toHaveTextContent("Nothing here to commit to yet.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveFocus());
   });
 
   test("End tour and Escape close it", async () => {
@@ -107,7 +139,7 @@ describe("Tour", () => {
     await user.click(screen.getByRole("button", { name: "End tour" }));
     expect(screen.queryByRole("region")).toBeNull();
     act(() => startTour());
-    await screen.findByRole("region", { name: "Welcome to Doem" });
+    await screen.findByRole("region", { name: "The daily loop" });
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("region")).toBeNull();
   });

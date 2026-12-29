@@ -1,8 +1,8 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import TodaySection from "@/components/settings/TodaySection";
-import { SETTINGS_DEFAULTS } from "@/lib/types";
-import { fmtTime } from "@/lib/format";
+import { PLAN_MINUTES_DEFAULT, SETTINGS_DEFAULTS } from "@/lib/types";
+import { fmt, fmtTime } from "@/lib/format";
 import { emptyWorkspace, renderWorkspace } from "./harness";
 
 const url = "/api/tracking-settings";
@@ -46,6 +46,17 @@ describe("Today settings", () => {
     expect(SETTINGS_DEFAULTS.todayCap).toBe(3);
     fireEvent.click(await screen.findByRole("radio", { name: "5" }));
     expect(mock.calls[0]).toMatchObject({ url, method: "PATCH", body: { todayCap: 5 } });
+  });
+
+  it("shows the default planning limit until one is chosen, and patches it in whole hours", async () => {
+    const { mock } = renderWorkspace(<TodaySection />);
+    const button = await screen.findByRole("button", { name: "Hours to plan" });
+    expect(button).toHaveTextContent(fmt(PLAN_MINUTES_DEFAULT));
+    fireEvent.click(button);
+    expect(await screen.findAllByRole("menuitem")).toHaveLength(16);
+    fireEvent.click(screen.getByRole("menuitem", { name: "6h" }));
+    expect(mock.calls[0]).toMatchObject({ url, method: "PATCH", body: { planMinutes: 360 } });
+    expect(button).toHaveTextContent("6h");
   });
 
   it("patches wrapHour as a number", async () => {

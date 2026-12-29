@@ -38,3 +38,19 @@ test("list range is inclusive and ordered by day", async () => {
   const got = await db.store.listDayReviews("2026-03-03", "2026-03-05");
   assert.deepEqual(got.map((r) => r.day), ["2026-03-03", "2026-03-04", "2026-03-05"]);
 });
+
+test("finishing the weekly reset is kept with the day, apart from energy and note", async () => {
+  await db.store.saveDayReview("2026-04-05", { energy: 3, note: "good week" });
+  const done = await db.store.setResetDone("2026-04-05", true);
+  assert.ok(done.resetDoneAt);
+  assert.equal(done.energy, 3);
+  assert.equal(done.note, "good week");
+  assert.ok((await db.store.saveDayReview("2026-04-05", { energy: 1, note: null })).resetDoneAt);
+  assert.equal((await db.store.setResetDone("2026-04-05", false)).resetDoneAt, undefined);
+});
+
+test("a reset can be finished on a day with no review", async () => {
+  const done = await db.store.setResetDone("2026-04-12", true);
+  assert.ok(done.resetDoneAt);
+  assert.equal(done.energy, null);
+});

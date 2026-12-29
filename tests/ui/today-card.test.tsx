@@ -22,7 +22,7 @@ function layout(over: Partial<TodayLayout> = {}): TodayLayout {
 
 function renderCard(l: TodayLayout, inboxCount = 0, tasks = [UP, STARRED, COULD, OLD, DONE]) {
   return renderWorkspace(
-    <TodayCard layout={l} todayISO={TODAY} inboxCount={inboxCount} onSomethingElse={vi.fn()} />,
+    <TodayCard layout={l} todayISO={TODAY} trackedToday={0} inboxCount={inboxCount} onSomethingElse={vi.fn()} />,
     emptyWorkspace({ tasks }),
   );
 }

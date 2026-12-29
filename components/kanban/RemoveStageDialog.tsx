@@ -33,7 +33,7 @@ export default function RemoveStageDialog({
   const canRemove = !noSiblings && (!needsDestination || destination !== "");
 
   const description = noSiblings
-    ? "A board needs at least one lane."
+    ? "A board needs at least one column."
     : needsDestination
       ? `${taskCount} ${taskCount === 1 ? "task needs" : "tasks need"} a new column first.`
       : "This column is empty.";

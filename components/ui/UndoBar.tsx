@@ -13,13 +13,13 @@ export default function UndoBar() {
   const { undoOffer, undo, dismissUndo } = useTasks();
 
   return (
-    <div role="status" aria-live="polite" className="pointer-events-auto">
+    <div role="status" aria-live="polite" className="pointer-events-auto max-w-full">
       {undoOffer ? (
         <div
           key={undoOffer.id}
-          className="flex transition-[opacity,transform] duration-150 ease-out starting:translate-y-1 starting:opacity-0 items-center gap-3 rounded-pill bg-surface py-2 pl-4 pr-2 shadow-md ring-1 ring-line"
+          className="flex transition-[opacity,transform] duration-150 ease-out starting:translate-y-1 starting:opacity-0 items-center gap-3 rounded-card bg-surface py-2 pl-4 pr-2 shadow-md ring-1 ring-line"
         >
-          <span className="text-secondary text-ink">{undoOffer.label}</span>
+          <span className="min-w-0 max-w-96 truncate text-secondary text-ink">{undoOffer.label}</span>
           <Button variant="ghost" size="sm" onClick={() => void undo()}>
             Undo
           </Button>
@@ -37,7 +37,7 @@ export default function UndoBar() {
               {undoOffer.action.label}
             </Button>
           ) : null}
-          <Kbd keys={["⌘", "Z"]} />
+          <Kbd keys={["⌘", "Z"]} className="shrink-0" />
         </div>
       ) : null}
     </div>

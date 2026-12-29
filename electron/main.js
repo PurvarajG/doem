@@ -24,6 +24,8 @@ const fs = require("node:fs");
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { createServerLifecycle } = require("./server-lifecycle");
+const { listBackups, restoreBackup, recoveryDialog } = require("./recovery");
+const { onServerExit, createRestartLimit, endProcess } = require("./server-watch");
 const { createReminderSchedule } = require("./reminder-schedule");
 const { createNudgeCounter, nudgeMessage } = require("./nudge");
 const { createAwayWatcher, awayPromptText } = require("./away-watcher");
@@ -31,6 +33,7 @@ const { createPresenceLog } = require("./presence-log");
 const { scanClaudeSessions, createWaitTracker, waitingNotification, PROJECTS_SUBPATH } = require("./claude-sessions");
 const { createUpdateChecker } = require("./update-check");
 const { migrateLegacyUserData, legacyAppRunning } = require("./user-data-migration");
+const { isOwnPage, opensOutside } = require("./navigation");
 
 app.setName("Doem");
 
@@ -78,6 +81,8 @@ let toggleTimerMenuItem = null;
 // window-all-closed keep acting on mainWindow only.
 let captureWindow = null;
 let mainLoaded = false;
+// The window is showing Chromium's "can't load" page, so it needs a reload.
+let mainPageFailed = false;
 const pendingCommands = [];
 
 // Shown immediately on window creation, before the local server is even
@@ -316,7 +321,7 @@ function waitForServer(url, timeoutMs = 30000) {
     };
     attempt();
   });
-  // Lets startServer's exit/error handlers cut this short instead of
+  // Lets startServer's exit handler cut this short instead of
   // leaving the splash on screen for the rest of the 30s timeout.
   promise.cancel = (err) => {
     if (timer) clearTimeout(timer);
@@ -326,29 +331,33 @@ function waitForServer(url, timeoutMs = 30000) {
 }
 
 // Set while a createWindow() call is between spawning the server and the
-// window finishing its load, so a server death in that window can reject the
-// in-flight waitForServer() instead of leaving it to time out 30s later and
-// then show a second, redundant dialog on top of the crash one.
+// server answering, so a server death in that time can reject the in-flight
+// waitForServer() instead of leaving it to time out 30s later.
 let pendingServerStartup = null;
 
-function failStartup(err) {
-  if (pendingServerStartup) {
-    pendingServerStartup.cancel(err);
-    pendingServerStartup = null;
-  } else {
-    showStartupError(err.message);
-  }
-}
+// A restore in progress, or null.
+let restoring = null;
+
+/** Where the server last started: the only origin the windows may show. */
+let serverUrl = null;
 
 const serverLifecycle = createServerLifecycle(async () => {
+  // Nothing may open the data folder while a restore is moving it.
+  await restoring;
   const port = await getFreePort();
   startServer(port);
   const url = `http://${HOST}:${port}`;
+  serverUrl = url;
   const wait = waitForServer(url);
   pendingServerStartup = wait;
   try {
     await wait;
     return url;
+  } catch (err) {
+    // A server that timed out is still running with the database open. It has
+    // to be gone before anyone tries again.
+    await stopServer();
+    throw err;
   } finally {
     if (pendingServerStartup === wait) pendingServerStartup = null;
   }
@@ -359,7 +368,7 @@ function startServer(port) {
   const settings = readDesktopSettings();
   const nextBin = require.resolve("next/dist/bin/next", { paths: [projectRoot] });
 
-  serverProcess = spawn(
+  const child = spawn(
     process.execPath,
     [
       // See electron/child-bootstrap.js: stops the child from taking its own
@@ -392,6 +401,9 @@ function startServer(port) {
         // A missing file is fine: the server falls back to iCloud.
         DOEM_CALENDAR_HELPER: path.join(projectRoot, "build", "doem-calendar"),
         PGLITE_DIR: path.join(userDataDir(), "pglite"),
+        // The server makes the daily copy itself (lib/backup.ts): it is the
+        // only process allowed to have the database open.
+        DOEM_BACKUP_DIR: path.join(userDataDir(), "backups"),
       },
       // A GUI launch has nowhere to inherit stdout to, so the server's output
       // (including the reason it died) used to vanish. Tee it to a log file
@@ -400,31 +412,153 @@ function startServer(port) {
     },
   );
 
-  serverProcess.stdout.on("data", (chunk) => logLine(chunk.toString()));
-  serverProcess.stderr.on("data", (chunk) => logLine(chunk.toString()));
+  serverProcess = child;
 
-  serverProcess.on("error", (err) => {
-    serverProcess = null;
-    serverLifecycle.reset();
-    failStartup(new Error(`Could not start the local server: ${err.message}`));
-  });
+  child.stdout.on("data", (chunk) => logLine(chunk.toString()));
+  child.stderr.on("data", (chunk) => logLine(chunk.toString()));
 
-  serverProcess.on("exit", (code) => {
-    serverProcess = null;
-    serverLifecycle.reset();
-    // A null code means we killed it ourselves on quit.
-    if (code !== null && code !== 0) {
-      failStartup(new Error(`The local server exited with code ${code}.`));
-    }
+  const stopped = (reason) => {
+    // stopServer() lets go of the child first, so one we still hold has
+    // stopped by itself.
+    const expected = serverProcess !== child;
+    if (serverProcess === child) serverProcess = null;
+    if (!expected) serverLifecycle.reset();
+    const action = onServerExit({ expected, quitting, starting: pendingServerStartup !== null });
+    if (action === "fail-start") pendingServerStartup.cancel(new Error(reason));
+    if (action === "restart") restartServer(reason);
+  };
+  child.on("error", (err) => {
+    // Without a pid it never ran, and there will be no "exit" event.
+    if (child.pid === undefined) stopped(`Could not start the local server: ${err.message}`);
   });
+  child.on("exit", (code, signal) => stopped(`The local server stopped (${signal ?? `code ${code}`}).`));
 }
 
+/** Resolves once the server has gone. Quitting doesn't wait for it. */
 function stopServer() {
-  if (serverProcess) {
-    serverProcess.kill();
-    serverProcess = null;
-  }
+  const child = serverProcess;
+  serverProcess = null;
   serverLifecycle.reset();
+  return endProcess(child);
+}
+
+const restartLimit = createRestartLimit();
+let restarting = false;
+
+/** The server stopped while Doem is open: bring it back, or say that it won't come back. */
+async function restartServer(reason) {
+  logLine(`[doem] ${reason}`);
+  if (restarting) return;
+  restarting = true;
+  try {
+    while (!quitting) {
+      const wait = restartLimit.next(Date.now());
+      if (wait === null) {
+        if (!(await askToRestart())) return app.quit();
+        restartLimit.clear();
+        continue;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (quitting) return;
+      try {
+        reconnect(await serverLifecycle.getUrl());
+        return;
+      } catch (err) {
+        logLine(`[doem] restart failed: ${err.message}`);
+      }
+    }
+  } finally {
+    restarting = false;
+  }
+}
+
+async function askToRestart() {
+  const options = {
+    type: "error",
+    message: "Doem stopped working",
+    detail: `The part of Doem that saves your work keeps stopping, so nothing new can be saved.\n\nLog: ${logFile()}`,
+    buttons: ["Restart", "Quit Doem"],
+    defaultId: 0,
+    cancelId: 1,
+  };
+  return (await ask(options)) === 0;
+}
+
+/** Resolves with the index of the button pressed. */
+async function ask(options) {
+  const { response } = mainWindow
+    ? await dialog.showMessageBox(mainWindow, options)
+    : await dialog.showMessageBox(options);
+  return response;
+}
+
+/**
+ * The page only needs a reload if it was left on an error or the port changed.
+ * Otherwise it stays as it is, with whatever is half typed in it, and re-reads.
+ */
+function reconnect(url) {
+  if (captureWindow && !captureWindow.isDestroyed() && !captureWindow.webContents.getURL().startsWith(`${url}/`)) {
+    captureWindow.destroy();
+  }
+  if (mainWindow && mainLoaded) {
+    if (mainPageFailed || !mainWindow.webContents.getURL().startsWith(`${url}/`)) {
+      mainPageFailed = false;
+      mainWindow.loadURL(url).catch((err) => logLine(`[doem] reload failed: ${err.message}`));
+    } else {
+      sendCommand({ type: "refresh-tasks" });
+      sendCommand({ type: "tracking-changed" });
+    }
+  }
+  refreshTray();
+}
+
+async function databaseOpens() {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const url = await serverLifecycle.getUrl();
+    try {
+      return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(60_000) })).ok;
+    } catch (err) {
+      // Slow is not broken. No answer at all may be a server that just died,
+      // so give restartServer() a moment and ask once more.
+      if (err.name === "TimeoutError") return true;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolves with the server's address once the database has opened. If it
+ * won't, offers the newest backup, then older ones. Resolves with null when
+ * the user chose to quit instead.
+ */
+async function openData() {
+  const dataDir = path.join(userDataDir(), "pglite");
+  const tried = new Set();
+  while (!(await databaseOpens())) {
+    const backup = listBackups(path.join(userDataDir(), "backups")).find((b) => !tried.has(b.file));
+    const { options, choices } = recoveryDialog({ day: backup?.day ?? null, logFile: logFile() });
+    const choice = choices[await ask(options)];
+    if (choice === "show") {
+      shell.showItemInFolder(dataDir);
+    } else if (choice === "restore") {
+      tried.add(backup.file);
+      restoring = (async () => {
+        await stopServer();
+        try {
+          const kept = await restoreBackup({ dataDir, file: backup.file });
+          logLine(`[doem] restored ${backup.file}; the old files are in ${kept}`);
+        } catch (err) {
+          logLine(`[doem] could not restore ${backup.file}: ${err.message}`);
+        }
+      })();
+      await restoring;
+    } else {
+      app.quit();
+      return null;
+    }
+  }
+  return serverLifecycle.getUrl();
 }
 
 /**
@@ -457,8 +591,11 @@ function sendCommand(command) {
  * website's.
  */
 let availableUpdate = null;
+function openOutside(url) {
+  if (opensOutside(url)) shell.openExternal(url);
+}
 function openUpdatePage() {
-  if (availableUpdate) shell.openExternal(availableUpdate.url);
+  if (availableUpdate) openOutside(availableUpdate.url);
 }
 
 function showUpdateInMenu(version, url) {
@@ -705,7 +842,8 @@ async function loadTrayData() {
     .sort(
       (a, b) =>
         Number(b.committedOn === today) - Number(a.committedOn === today) ||
-        b.priority - a.priority ||
+        // As rank() in lib/format: 1 is high, and no priority sorts last.
+        (a.priority || 4) - (b.priority || 4) ||
         (a.scheduled ?? "").localeCompare(b.scheduled ?? "") ||
         a.sortOrder - b.sortOrder,
     );
@@ -998,14 +1136,19 @@ async function createWindow() {
   // carry that bridge to a remote page. Nothing renders an external link
   // today, but this closes the door before something does.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    openOutside(url);
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, targetUrl) => {
-    if (!targetUrl.startsWith(`http://${HOST}:`)) {
+    if (!isOwnPage(targetUrl, serverUrl)) {
       event.preventDefault();
-      shell.openExternal(targetUrl);
+      openOutside(targetUrl);
     }
+  });
+
+  mainWindow.webContents.on("did-fail-load", (_event, code, _text, _url, isMainFrame) => {
+    // -3 is a load that was replaced by another, not a failure.
+    if (isMainFrame && code !== -3) mainPageFailed = true;
   });
 
   mainWindow.on("close", () => {
@@ -1017,6 +1160,7 @@ async function createWindow() {
   mainWindow.on("closed", () => {
     mainWindow = null;
     mainLoaded = false;
+    mainPageFailed = false;
     // Off macOS the app quits with its last window; a hidden capture bar
     // must not keep it alive.
     if (process.platform !== "darwin" && captureWindow && !captureWindow.isDestroyed()) {
@@ -1028,7 +1172,9 @@ async function createWindow() {
   // leaving it blank for however long the server takes to come up.
   await mainWindow.loadURL(SPLASH_URL);
 
-  await mainWindow.loadURL(await serverLifecycle.getUrl());
+  const url = await openData();
+  if (!url || !mainWindow) return;
+  await mainWindow.loadURL(url);
   mainLoaded = true;
   flushPendingCommands();
 }
@@ -1148,13 +1294,13 @@ async function ensureCaptureWindow() {
   });
   captureWindow = win;
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    openOutside(url);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, targetUrl) => {
-    if (!targetUrl.startsWith(`http://${HOST}:`)) {
+    if (!isOwnPage(targetUrl, serverUrl)) {
       event.preventDefault();
-      shell.openExternal(targetUrl);
+      openOutside(targetUrl);
     }
   });
   win.on("blur", () => {
@@ -1200,6 +1346,12 @@ async function toggleCaptureWindow(forceShow = false) {
 
 ipcMain.on("doem:capture-close", () => {
   hideCaptureWindow();
+});
+
+// The bar is one line tall until it lists projects under the field.
+ipcMain.on("doem:capture-resize", (_event, height) => {
+  if (!captureWindow || captureWindow.isDestroyed() || !Number.isFinite(height)) return;
+  captureWindow.setBounds({ ...captureWindow.getBounds(), height: Math.min(420, Math.max(64, Math.round(height))) });
 });
 
 ipcMain.on("doem:capture-saved", () => {
@@ -1307,7 +1459,7 @@ let claudeAwareness = false;
 let claudeSessions = [];
 let claudeInterval = null;
 const claudeWaits = createWaitTracker();
-let claudeScanBusy = false;
+let claudeScan = null;
 
 function showClaudeWaiting(session) {
   if (!Notification.isSupported()) return;
@@ -1324,14 +1476,15 @@ function showClaudeWaiting(session) {
 }
 
 async function refreshClaudeSessions() {
-  if (!claudeAwareness || claudeScanBusy) return;
-  claudeScanBusy = true;
+  if (!claudeAwareness || claudeScan) return;
+  const scan = new AbortController();
+  claudeScan = scan;
   try {
     const root = path.join(os.homedir(), ...PROJECTS_SUBPATH);
     const now = new Date();
     const since = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const sessions = await scanClaudeSessions({ root, since, now });
-    if (!claudeAwareness) return;
+    const sessions = await scanClaudeSessions({ root, since, now, signal: scan.signal });
+    if (!claudeAwareness || scan.signal.aborted || claudeScan !== scan) return;
     claudeSessions = sessions;
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("doem:claude-sessions", sessions);
@@ -1340,7 +1493,7 @@ async function refreshClaudeSessions() {
   } catch (err) {
     logLine(`[doem] claude scan failed: ${err && err.message}`);
   } finally {
-    claudeScanBusy = false;
+    if (claudeScan === scan) claudeScan = null;
   }
 }
 
@@ -1379,6 +1532,8 @@ ipcMain.on("doem:set-desktop-settings", (_event, settings) => {
     } else {
       if (claudeInterval) clearInterval(claudeInterval);
       claudeInterval = null;
+      claudeScan?.abort();
+      claudeScan = null;
       claudeSessions = [];
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("doem:claude-sessions", []);

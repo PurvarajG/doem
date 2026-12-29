@@ -43,6 +43,59 @@ test("text with no day token lands today; body scheduled null lands in the inbox
   assert.equal(c.title, "tidy desk");
 });
 
+test("a line or a title that is too long is refused, not cut", async () => {
+  const line = await post({ text: "word ".repeat(240) });
+  assert.equal(line.status, 400);
+  assert.match((await line.json()).error, /A task can be up to 1,000 characters/);
+
+  const title = await post({ text: `${"x".repeat(501)} 20m` });
+  assert.equal(title.status, 400);
+  assert.match((await title.json()).error, /A title can be up to 500 characters/);
+
+  const { id } = await (await post({ text: "short one" })).json();
+  const patched = await patchTask(req(`/api/tasks/${id}`, body({ title: "x".repeat(501) }, "PATCH")), idCtx(id));
+  assert.equal(patched.status, 400);
+});
+
+test("#name files into a project with spaces and creates nothing", async () => {
+  const { project } = await db.store.addProject({ name: "Pricing Page" });
+  const before = (await db.store.listProjects()).length;
+  const one = await (await post({ text: "Draft FAQ 30m #Pricing Page" })).json();
+  assert.equal(one.projectId, project.id);
+  assert.equal(one.title, "Draft FAQ");
+  const [two] = await (await batch(req("/api/tasks/batch", body({ items: [{ text: "Check copy #pricing page" }] })))).json();
+  assert.equal(two.projectId, project.id);
+  assert.equal((await db.store.listProjects()).length, before);
+});
+
+test("two projects with one name: projectId says which was chosen", async () => {
+  await db.store.addProject({ name: "Twin" });
+  const { project: second } = await db.store.addProject({ name: "Twin" });
+  const t = await (await post({ text: "Sort it #Twin", projectId: second.id })).json();
+  assert.equal(t.projectId, second.id);
+  assert.equal(t.title, "Sort it");
+});
+
+test("a task typed without an estimate plans 30m and remembers nobody gave it", async () => {
+  const bare = await (await post({ text: "ring the bank weekly" })).json();
+  assert.equal(bare.minutes, 30);
+  assert.equal(bare.noEstimate, true);
+  const typed = await (await post({ text: "ring the bank 30m" })).json();
+  assert.equal(typed.noEstimate, undefined);
+
+  // The next occurrence knows no more than this one did.
+  const { next } = (await db.store.completeTask(bare.id))!;
+  assert.equal(next!.noEstimate, true);
+
+  // Giving one, even the same 30 minutes, settles it.
+  const given = await patchTask(req(`/api/tasks/${next!.id}`, body({ minutes: 30 }, "PATCH")), idCtx(next!.id));
+  assert.equal((await given.json()).noEstimate, undefined);
+
+  const todo = await db.store.addQuickTodo("from the checklist");
+  const made = await convertQuickTodo(req("/", body({})), idCtx(todo.id));
+  assert.equal((await made.json()).noEstimate, true);
+});
+
 test("explicit path needs a scheduled key, null allowed", async () => {
   assert.equal((await post({ title: "x", minutes: 30 })).status, 400);
   const ok = await post({ title: "x", minutes: 30, scheduled: null });
@@ -127,8 +180,15 @@ test("link and unlink, and a self-link is 400", async () => {
 
 test("expire trashes due tasks", async () => {
   const t = await (await post({ title: "short lived", minutes: 30, scheduled: "2020-01-01", expiresOn: "2020-01-02" })).json();
-  const res = await expire(req("/api/tasks/expire", body({ today: "2020-01-02" })));
+  const res = await expire(req("/api/tasks/expire", body({ today: "2020-01-03" })));
   assert.deepEqual((await res.json()).map((x: { id: string }) => x.id), [t.id]);
+});
+
+test("a task is kept on the day it expires", async () => {
+  const t = await (await post({ title: "last day", minutes: 30, scheduled: "2020-02-01", expiresOn: "2020-02-02" })).json();
+  const res = await expire(req("/api/tasks/expire", body({ today: "2020-02-02" })));
+  const gone = (await res.json()).map((x: { id: string }) => x.id);
+  assert.ok(!gone.includes(t.id));
 });
 
 test("PATCH accepts scheduled null and recurrence with from", async () => {
@@ -152,4 +212,30 @@ test("converting a quick to-do can send it to the inbox", async () => {
   const res = await convertQuickTodo(req(`/api/quick-todos/${todo.id}/convert`, body({ scheduled: null })), idCtx(todo.id));
   assert.equal(res.status, 201);
   assert.equal((await res.json()).scheduled, null);
+});
+
+test("notes over the limit are refused, never cut", async () => {
+  const t = await db.store.addTask({ title: "Long notes", scheduled: null, minutes: 30, priority: 0 });
+  const long = "a".repeat(20_000);
+  const ok = await patchTask(req(`/api/tasks/${t.id}`, body({ notes: long }, "PATCH")), idCtx(t.id));
+  assert.equal((await ok.json()).notes.length, 20_000);
+
+  const tooLong = await patchTask(req(`/api/tasks/${t.id}`, body({ notes: "a".repeat(100_001) }, "PATCH")), idCtx(t.id));
+  assert.equal(tooLong.status, 400);
+  assert.equal((await tooLong.json()).error, "Notes can be up to 100,000 characters. This has 100,001");
+  assert.equal((await db.store.getTask(t.id))?.notes?.length, 20_000);
+});
+
+test("PATCH recurrence null stops a task repeating", async () => {
+  const t = await db.store.addTask({
+    title: "Weekly",
+    scheduled: "2026-03-01",
+    minutes: 30,
+    priority: 0,
+    recurrence: { freq: "weekly", interval: 1 },
+  });
+  const res = await patchTask(req(`/api/tasks/${t.id}`, body({ recurrence: null }, "PATCH")), idCtx(t.id));
+  assert.equal(res.status, 200);
+  assert.equal((await db.store.getTask(t.id))?.recurrence, undefined);
+  assert.equal((await db.store.completeTask(t.id))?.next, null);
 });

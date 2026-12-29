@@ -59,6 +59,9 @@ contextBridge.exposeInMainWorld("doem", {
   closeCapture() {
     ipcRenderer.send("doem:capture-close");
   },
+  resizeCapture(height) {
+    ipcRenderer.send("doem:capture-resize", height);
+  },
   captureSaved() {
     ipcRenderer.send("doem:capture-saved");
   },

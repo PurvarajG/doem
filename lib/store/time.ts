@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { withTransaction } from "../db";
 import type { Tx } from "../db";
 import { MIN_TRACKED_MINUTES, type TimeEntry } from "../types";
-import { db, type Q, type SegmentRow } from "./rows";
-import { TimerConflict } from "./segments";
+import { db, withTrashedTasks, type Q, type SegmentRow } from "./rows";
+import { assertNoOverlap, assertPast, isFuture, SegmentOverlap, TimerConflict } from "./segments";
 import { resolveTaskCategoryId } from "./task-category";
 
 export { TimerConflict } from "./segments";
@@ -39,7 +39,7 @@ export async function listTimeEntries(taskId?: string): Promise<TimeEntry[]> {
     : await db.query<SegmentRow>(
         `select * from segments where task_id is not null order by started_at desc`,
       );
-  return rows.map(rowToTimeEntry);
+  return withTrashedTasks(db, rows.map(rowToTimeEntry));
 }
 
 export async function runningEntry(q: Q = db): Promise<TimeEntry | null> {
@@ -93,12 +93,18 @@ export async function stopTimer(): Promise<TimeEntry | null> {
   return withTransaction(stopRunning);
 }
 
-/** One atomic hand-off, so the app is never briefly timing nothing (or two things). */
+/**
+ * One atomic hand-off, so the app is never briefly timing nothing (or two things).
+ * Whatever is running ends, an activity too. `stopped` is only set for a task's entry.
+ */
 export async function switchTimer(
   taskId: string,
 ): Promise<{ stopped: TimeEntry | null; started: TimeEntry }> {
   return withTransaction(async (tx) => {
-    const stopped = await stopRunning(tx);
+    const stopped = (await stopRunning(tx)) ?? null;
+    await tx.query(
+      `update segments set ended_at = now(), running_lock = null, updated_at = now() where ended_at is null`,
+    );
     return { stopped, started: await insertRunning(tx, taskId) };
   });
 }
@@ -109,14 +115,19 @@ export async function addManualEntry(input: {
   minutes: number;
   note?: string;
 }): Promise<TimeEntry> {
-  const categoryId = await resolveTaskCategoryId(input.taskId);
-  const rows = await db.query<SegmentRow>(
-    `insert into segments (id, started_at, ended_at, category_id, task_id, note, source)
-     values ($1, $2, $3::timestamptz + make_interval(mins => $4::int), $5, $6, $7, 'manual')
-     returning *`,
-    [randomUUID(), input.startedAt, input.startedAt, input.minutes, categoryId, input.taskId, input.note ?? null],
-  );
-  return rowToTimeEntry(rows[0]);
+  const endedAt = new Date(new Date(input.startedAt).getTime() + input.minutes * 60_000).toISOString();
+  return withTransaction(async (tx) => {
+    assertPast(input.startedAt, endedAt);
+    await assertNoOverlap(tx, input.startedAt, endedAt);
+    const categoryId = await resolveTaskCategoryId(input.taskId, tx);
+    const rows = await tx.query<SegmentRow>(
+      `insert into segments (id, started_at, ended_at, category_id, task_id, note, source)
+       values ($1, $2, $3, $4, $5, $6, 'manual')
+       returning *`,
+      [randomUUID(), input.startedAt, endedAt, categoryId, input.taskId, input.note ?? null],
+    );
+    return rowToTimeEntry(rows[0]);
+  });
 }
 
 /** Running entries are not retrospectively editable — stop them first. */
@@ -131,20 +142,39 @@ export async function updateTimeEntry(
     );
     if (existing.length === 0) return null;
     const current = rowToTimeEntry(existing[0]);
-
-    const startedAt = patch.startedAt ?? current.startedAt;
-    const minutes = patch.minutes ?? current.minutes ?? MIN_TRACKED_MINUTES;
     const note = patch.note !== undefined ? patch.note || null : (current.note ?? null);
+    const retimed = patch.startedAt !== undefined || patch.minutes !== undefined;
+    const minutes = patch.minutes ?? current.minutes ?? MIN_TRACKED_MINUTES;
 
+    if (retimed) {
+      const oldStart = Date.parse(current.startedAt);
+      const start = patch.startedAt ? Date.parse(patch.startedAt) : oldStart;
+      const end = start + minutes * 60_000;
+      // Staying inside the old span can't add counted time, so an entry that
+      // already overlaps can still be shortened.
+      if (start < oldStart || end > Date.parse(current.endedAt!)) {
+        if (isFuture(end)) {
+          throw new SegmentOverlap("That would end in the future. Pick a shorter time.");
+        }
+        // The stored start has microseconds that the ISO string drops. Checking
+        // from 1ms later keeps the entry that stopped as this one began out of it.
+        const from = patch.startedAt ?? new Date(oldStart + 1).toISOString();
+        await assertNoOverlap(tx, from, new Date(end).toISOString(), id);
+      }
+    }
+
+    // A start that was not edited is left to the database, microseconds and all.
     const rows = await tx.query<SegmentRow>(
       `update segments
-          set started_at = $1,
-              ended_at = $1::timestamptz + make_interval(mins => $2::int),
-              note = $3,
+          set started_at = coalesce($1::timestamptz, started_at),
+              ended_at = case when $2::boolean
+                              then coalesce($1::timestamptz, started_at) + make_interval(mins => $3::int)
+                              else ended_at end,
+              note = $4,
               updated_at = now()
-        where id = $4
+        where id = $5
         returning *`,
-      [startedAt, minutes, note, id],
+      [patch.startedAt ?? null, retimed, minutes, note, id],
     );
     return rows.length ? rowToTimeEntry(rows[0]) : null;
   });

@@ -8,10 +8,19 @@ export type UndoOffer = {
   label: string;
   revert: () => void | Promise<void>;
   action?: UndoAction;
+  group?: string;
+  count: number;
 };
+/** Offers of the same kind made while one is showing join it, so one Undo reverts them all. */
+export type UndoGroup = { key: string; label: (count: number) => string };
 export type UndoApi = {
   undoOffer: UndoOffer | null;
-  offerUndo: (label: string, revert: () => void | Promise<void>, action?: UndoAction) => void;
+  offerUndo: (
+    label: string,
+    revert: () => void | Promise<void>,
+    action?: UndoAction,
+    group?: UndoGroup,
+  ) => void;
   /** Runs the current offer's revert once, then clears it; no-op when none. */
   undo: () => Promise<void>;
   /** Clears the offer without reverting. */
@@ -38,10 +47,26 @@ export function useUndo(): UndoApi {
   }, [clearTimer]);
 
   const offerUndo = useCallback(
-    (label: string, revert: () => void | Promise<void>, action?: UndoAction) => {
+    (label: string, revert: () => void | Promise<void>, action?: UndoAction, group?: UndoGroup) => {
       clearTimer();
       idRef.current += 1;
-      const offer: UndoOffer = { id: idRef.current, label, revert, action };
+      const open = offerRef.current;
+      const joins = group && open?.group === group.key ? open : null;
+      const count = joins ? joins.count + 1 : 1;
+      const offer: UndoOffer = {
+        id: idRef.current,
+        label: joins && group ? group.label(count) : label,
+        // Newest first, the reverse of how they happened.
+        revert: joins
+          ? async () => {
+              await revert();
+              await joins.revert();
+            }
+          : revert,
+        action,
+        group: group?.key,
+        count,
+      };
       offerRef.current = offer;
       setUndoOffer(offer);
       timer.current = setTimeout(() => {

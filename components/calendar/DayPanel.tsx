@@ -34,9 +34,11 @@ export function DayPanelBody({
   /** Read-only, from Apple Calendar. Never editable from this app. */
   externalEvents?: ExternalEvent[];
 }) {
-  const { addTask, openTask, patchTask } = useTasks();
+  const { addTask, announce, openTask, patchTask } = useTasks();
   const [draft, setDraft] = useState("");
   const [moving, setMoving] = useState<string | null>(null);
+  // The date being typed for `moving`. Nothing is saved until Move or Enter.
+  const [newDate, setNewDate] = useState("");
   // Unique per mounted instance so the rail's inline copy (app/calendar/page.tsx)
   // and this modal can never collide on id/htmlFor even if both are ever
   // mounted at once — see the calendar page for why that's now suppressed.
@@ -67,7 +69,11 @@ export function DayPanelBody({
             const text = draft;
             setDraft("");
             // The date comes from the day you opened, not from parsing.
-            await addTask(text, { scheduled: iso }).catch(() => {});
+            const created = await addTask(text, { scheduled: iso }).catch(() => {
+              setDraft((now) => now || text);
+              return null;
+            });
+            if (created && created.scheduled === todayISO) announce(`Added “${created.title}” to today.`);
           }}
           className="min-w-0 flex-1 bg-transparent text-body text-ink placeholder:text-ink-3"
         />
@@ -79,6 +85,14 @@ export function DayPanelBody({
         <ul>
           {tasks.map((task) => {
             const done = task.status === "done";
+            // A half-typed year reads as 0002 and the like, so it does not count.
+            const canMove = parseInt(newDate, 10) >= 1900 && newDate !== task.scheduled;
+            const move = () => {
+              if (!canMove) return;
+              // Only the date is sent, so the time of day is preserved.
+              patchTask(task.id, { scheduled: newDate });
+              setMoving(null);
+            };
             return (
               <li
                 key={task.id}
@@ -107,15 +121,24 @@ export function DayPanelBody({
                       type="date"
                       autoFocus
                       aria-label={`New date for ${task.title}`}
-                      defaultValue={task.scheduled ?? undefined}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        // The time of day is deliberately preserved.
-                        patchTask(task.id, { scheduled: e.target.value });
-                        setMoving(null);
+                      value={newDate}
+                      onChange={(e) => setNewDate(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter") return;
+                        e.preventDefault();
+                        move();
                       }}
                       className="h-7.5 rounded-full bg-surface px-3 text-meta text-ink inset-ring-1 inset-ring-line-2"
                     />
+                    <Button
+                      variant="chip"
+                      size="sm"
+                      disabled={!canMove}
+                      onClick={move}
+                      aria-label={`Move ${task.title}`}
+                    >
+                      Move
+                    </Button>
                     <Button variant="ghost" size="sm" onClick={() => setMoving(null)}>
                       Cancel
                     </Button>
@@ -124,7 +147,10 @@ export function DayPanelBody({
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => setMoving(task.id)}
+                    onClick={() => {
+                      setMoving(task.id);
+                      setNewDate(task.scheduled ?? "");
+                    }}
                     aria-label={`Move date for ${task.title}`}
                   >
                     Move date

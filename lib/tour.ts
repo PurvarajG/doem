@@ -11,9 +11,10 @@ export type TourSide = "top" | "right" | "bottom" | "left";
 /**
  * Finishing the step's "Try it" moves the tour on by itself.
  * taskAdded: any new task. committed: a task not committed before now is (a swap counts).
+ * dated: a task that had no day now has one.
  * timerToggled: the running timer changes: started, stopped or moved to another task.
  */
-export type TourGoal = "taskAdded" | "committed" | "timerToggled";
+export type TourGoal = "taskAdded" | "dated" | "committed" | "timerToggled";
 
 export type TourStep = {
   id: string;
@@ -27,6 +28,8 @@ export type TourStep = {
   /** Small legend in the card: each row a label and the keys or words for it. */
   keys?: { label: string; keys: string[]; combo?: boolean }[];
   tryIt?: string;
+  /** Said instead of `tryIt` when the anchor isn't on the page, because the page is then held still. */
+  missing?: string;
   goal?: TourGoal;
   /** The lit element can be clicked and typed in. Otherwise the whole page is held still. */
   interactive?: boolean;
@@ -35,7 +38,7 @@ export type TourStep = {
 export const TOUR: TourStep[] = [
   {
     id: "welcome",
-    title: "Welcome to Doem",
+    title: "The daily loop",
     body: "Doem runs on a daily loop: catch everything in the Inbox, give it a day, commit to a few tasks each morning, time the work, and wrap up at night. This tour walks the loop on your real pages. Try each step as you go, or just read.",
   },
   {
@@ -67,15 +70,20 @@ export const TOUR: TourStep[] = [
   {
     id: "sort",
     route: "/inbox",
-    anchor: '[data-tour="inbox-list"]',
+    // The first task, so the keys have something to act on.
+    anchor: '[data-tour="inbox-list"] [data-task-id]',
     side: "bottom",
     title: "Give each task a day",
-    body: "Point at a task and press a key to schedule it, or open it to add a project. Sort the Inbox down to zero every day or two.",
+    body: "A task leaves the Inbox when you give it a day. Click one to open it and add a project. Sort the Inbox down to zero every day or two.",
     keys: [
       { label: "Today", keys: ["Y"] },
       { label: "Tomorrow", keys: ["T"] },
       { label: "Pick a day", keys: ["D"] },
     ],
+    tryIt: "Point at this task and press Y to put it on Today.",
+    missing: "Your Inbox is empty, so there is nothing to sort now. When a task is here, point at it and press its key.",
+    goal: "dated",
+    interactive: true,
   },
   {
     id: "week",
@@ -94,7 +102,6 @@ export const TOUR: TourStep[] = [
     body: "Your tasks by day, week or month, next to the events in your Mac's Calendar. Drag a task to another day to move it.",
     keys: [
       { label: "Day, week, month", keys: ["D", "W", "M"] },
-      { label: "Back, forward", keys: ["←", "→"] },
     ],
   },
   {
@@ -109,8 +116,8 @@ export const TOUR: TourStep[] = [
     route: "project",
     anchor: '[data-tour="board"]',
     side: "top",
-    title: "Move cards across lanes",
-    body: "Drag a card to the next lane as the work moves along. Dropping it in Done finishes it. Tasks added to a lane wait without a date until you give them one.",
+    title: "Move cards across columns",
+    body: "Drag a card to the next column as the work moves along. Dropping it in Done finishes it. Tasks added to a column wait without a date until you give them one.",
   },
   {
     id: "lanes",
@@ -118,7 +125,7 @@ export const TOUR: TourStep[] = [
     anchor: '[data-tour="project-settings"]',
     side: "bottom",
     title: "Shape the board",
-    body: "Settings renames, reorders, limits and removes lanes, and archives the project once it's finished.",
+    body: "Settings renames, reorders, limits and removes columns, and archives the project once it's finished.",
   },
   {
     id: "today",
@@ -131,13 +138,13 @@ export const TOUR: TourStep[] = [
   {
     id: "commit",
     route: "/",
-    // The first uncommitted task's row. Its target sits under the row's hover
-    // actions, so the step teaches the * key, which acts on the row under the pointer.
+    // The first uncommitted task's row. The step teaches the * key, which acts on the row under the pointer.
     anchor: 'li:has(button[aria-label="Add to Today\'s 3"])',
     side: "bottom",
     title: "Commit to a few",
     body: "Pick the tasks you'll finish no matter what. Three by default; when the day is full, Doem asks which one to swap.",
     tryIt: "Point at this task and press * to commit to it.",
+    missing: "Nothing here to commit to yet. When a task is listed on Today, point at it and press *.",
     goal: "committed",
     interactive: true,
   },
@@ -150,6 +157,7 @@ export const TOUR: TourStep[] = [
     body: "Up next is the task to do now. Start times it; Focus also counts down its estimate. Tracked time feeds Tracking and shows when estimates run over.",
     keys: [{ label: "Timer, focus", keys: ["S", "F"] }],
     tryIt: "Start the timer on the task up next, or stop it if it's running.",
+    missing: "Nothing is up next yet. When a task is, start its timer from here.",
     goal: "timerToggled",
     interactive: true,
   },
@@ -159,7 +167,7 @@ export const TOUR: TourStep[] = [
     anchor: '[aria-labelledby="wrap-tomorrow-title"]',
     side: "left",
     title: "Wrap up the day",
-    body: "From 5 pm Today offers Wrap up the day. It shows what got done, moves what didn't, and sets up tomorrow, so the next morning starts planned.",
+    body: "From 5 pm Today offers Wrap up the day. It shows what got done, moves what didn't, and sets up tomorrow. Once a week, on Sunday unless you change it, the weekly reset takes its place and shows whether the week ahead fits.",
   },
   {
     id: "tracking",
@@ -182,7 +190,7 @@ export const TOUR: TourStep[] = [
     anchor: 'button[data-part="me"]',
     side: "right",
     title: "Make it yours",
-    body: "Theme, interface size, how many tasks you commit to, wrap-up time and calendars are in Settings, under this menu. So are the shortcuts and this tour.",
+    body: "Theme, interface size, hours to plan, how many tasks you commit to, wrap-up time and calendars are in Settings, under this menu. So are the shortcuts and this tour.",
   },
   {
     id: "done",

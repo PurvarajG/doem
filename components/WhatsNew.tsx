@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import PlanHours from "@/components/PlanHours";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import Icon from "@/components/ui/Icon";
@@ -13,22 +14,30 @@ import {
   markWhatsNewSeen,
   type WhatsNewTarget,
 } from "@/lib/whats-new";
+import { isNewInstall } from "@/lib/welcome";
 import { startTour } from "@/lib/tour";
 
 /**
- * "What's new" sheet. Opens by itself once per WHATS_NEW_VERSION, and again
+ * "What's new" sheet. Opens by itself once per WHATS_NEW_VERSION on an install
+ * that was already in use, and again
  * from the profile menu. Same Dialog and row rhythm as the shortcut sheet.
  */
 export default function WhatsNew() {
   const router = useRouter();
-  const { projects, ready } = useTasks();
+  const api = useTasks();
+  const { projects, ready } = api;
   const [asked, setAsked] = useState(false);
   const [closed, setClosed] = useState(false);
+  // The hours question, for an install from before it existed. Kept until the
+  // sheet closes so the answer can be seen and changed.
+  const [picked, setPicked] = useState<number | null>(null);
+  const askHours = picked !== null || (!!api.settings && api.settings.planMinutes == null);
 
   // The first open waits for the store so "Show me" can find a project, and
   // so the sheet doesn't flash over the loading shell. `ready` is false on
   // the server, so localStorage is only read in the browser.
-  const open = asked || (ready && !closed && !hasSeenWhatsNew());
+  // A new install gets Welcome instead.
+  const open = asked || (ready && !closed && !hasSeenWhatsNew() && !isNewInstall(api));
 
   useEffect(() => {
     const show = () => setAsked(true);
@@ -40,6 +49,7 @@ export default function WhatsNew() {
     markWhatsNewSeen();
     setAsked(false);
     setClosed(true);
+    setPicked(null);
   };
 
   const project = projects.find((p) => !p.archived);
@@ -48,6 +58,8 @@ export default function WhatsNew() {
     if (target === "inbox") return "/inbox";
     if (target === "upcoming") return "/upcoming";
     if (target === "tracking") return "/tracking";
+    if (target === "data") return "/settings#data";
+    if (target === "reset") return "/wrap?reset=1";
     return "/settings#projects";
   };
 
@@ -56,7 +68,7 @@ export default function WhatsNew() {
       open={open}
       onClose={close}
       title="What's new"
-      description="Projects and boards now behave the way they look."
+      description="What changed in this version."
       actions={
         <>
           <Button onClick={close}>Got it</Button>
@@ -73,6 +85,17 @@ export default function WhatsNew() {
       }
     >
       <div className="-mt-4 max-h-[60vh] overflow-y-auto">
+        {askHours && (
+          <section aria-label="Your day" className="px-3 pt-5">
+            <PlanHours
+              value={picked}
+              onChange={(minutes) => {
+                setPicked(minutes);
+                void api.patchSettings({ planMinutes: minutes });
+              }}
+            />
+          </section>
+        )}
         {WHATS_NEW.map((group) => (
           <section key={group.title}>
             <h3 className="px-3 pb-1 pt-4 text-meta font-normal text-ink-3">{group.title}</h3>

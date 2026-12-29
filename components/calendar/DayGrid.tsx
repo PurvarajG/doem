@@ -3,7 +3,14 @@
 import { useRef } from "react";
 import { useTasks } from "@/lib/store-context";
 import type { CalendarDay } from "@/lib/calendar";
-import { layoutLanes, minutesToHHMM, plannedBlocks, trackedBlocks } from "@/lib/calendar-blocks";
+import {
+  externalTime,
+  layoutLanes,
+  meetingBlocks,
+  minutesToHHMM,
+  plannedBlocks,
+  trackedBlocks,
+} from "@/lib/calendar-blocks";
 import { fmtDate, fmtTime, fmtWeekday } from "@/lib/format";
 import type { ExternalEvent } from "@/lib/icloud";
 import { useNow } from "@/lib/useNow";
@@ -15,15 +22,6 @@ import { CAL_PX_PER_HOUR, dayHeight, HourRail, instantToPx, useScrollToHour } fr
 const PX = CAL_PX_PER_HOUR;
 const HEIGHT = dayHeight(PX);
 const SHORT_MIN = 42;
-
-function externalTime(event: ExternalEvent): string {
-  const hhmm = (iso: string) => {
-    const d = new Date(iso);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  };
-  const from = fmtTime(hhmm(event.start));
-  return event.start === event.end ? from : `${from} to ${fmtTime(hhmm(event.end))}`;
-}
 
 /**
  * One column of the week calendar (soft.html .calcard): same card, head cell,
@@ -64,7 +62,9 @@ export default function DayGrid({
   const timedExternal = dayExternal.filter((e) => !e.allDay);
   const allDayExternal = dayExternal.filter((e) => e.allDay);
 
+  const meetings = meetingBlocks(timedExternal);
   const blocks = layoutLanes([
+    ...meetings.blocks,
     ...plannedBlocks(day.iso, dayTasks),
     ...trackedBlocks(day.iso, timeEntries, running, tasks, now ?? new Date()),
   ]);
@@ -145,6 +145,22 @@ export default function DayGrid({
               const top = (b.startMin / 60) * PX + 2;
               const height = Math.max(18, ((b.endMin - b.startMin) / 60) * PX - 4);
               const short = b.endMin - b.startMin < SHORT_MIN;
+              const placement = {
+                top, height,
+                left: `calc(${b.lane} / ${b.lanes} * 100% + 4px)`,
+                width: `calc(100% / ${b.lanes} - 8px)`,
+                right: "auto",
+              };
+              const event = meetings.byKey.get(b.key);
+              if (event) return (
+                <div key={b.key} data-external-event
+                  title={`${event.title}, ${externalTime(event)} (Apple Calendar)`}
+                  className={`cal-ev is-external ${short ? "is-short" : ""}`}
+                  style={placement}>
+                  <span className="cal-ev-title">{event.title}</span>
+                  {!short && <span className="cal-ev-time">{externalTime(event)}</span>}
+                </div>
+              );
               const time = `${fmtTime(minutesToHHMM(b.startMin))} to ${
                 b.running ? "now" : fmtTime(minutesToHHMM(b.endMin))
               }`;
@@ -162,17 +178,17 @@ export default function DayGrid({
                   data-task-id={b.kind === "tracked" ? undefined : (b.taskId ?? undefined)}
                   type="button"
                   onClick={() => b.taskId && openTask(b.taskId)}
-                  aria-label={b.kind === "tracked" ? `${b.title}, tracked ${time}` : b.title}
+                  aria-label={
+                    b.kind === "tracked"
+                      ? `${b.title}, tracked ${time}`
+                      : `${b.title}, planned ${time}${b.done ? ", done" : ""}`
+                  }
                   title={b.title}
                   className={cls}
                   style={
                     {
                       "--c": colorOf(b.projectId),
-                      top,
-                      height,
-                      left: `calc(${b.lane} / ${b.lanes} * 100% + 4px)`,
-                      width: `calc(100% / ${b.lanes} - 8px)`,
-                      right: "auto",
+                      ...placement,
                     } as React.CSSProperties
                   }
                 >
@@ -181,18 +197,6 @@ export default function DayGrid({
                 </button>
               );
             })}
-
-            {timedExternal.map((event) => (
-              <div
-                key={event.id}
-                data-external-event
-                title={`${event.title}, ${externalTime(event)} (Apple Calendar)`}
-                className="cal-ev is-external is-short"
-                style={{ top: instantToPx(event.start, PX) + 2 }}
-              >
-                <span className="cal-ev-title">{event.title}</span>
-              </div>
-            ))}
 
             {nowOffset !== null && <div aria-label="Now" className="cal-nowline" style={{ top: nowOffset }} />}
           </div>

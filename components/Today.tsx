@@ -5,9 +5,12 @@ import { useSearchParams } from "next/navigation";
 import { toISODate } from "@/lib/parse";
 import { fmtDayLong, fmtWeekday } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
+import { useWeeklyReset } from "@/lib/useWeeklyReset";
 import { useTasks } from "@/lib/store-context";
 import { withSettingsDefaults } from "@/lib/store-context/use-tracking-config";
 import { capacity, headline, inboxCount, isPastWrap, layoutToday } from "@/lib/today";
+import { carriedTasks } from "@/lib/week-capacity";
+import { leftOn, minutesByTask, plannedByDay, remainingMinutes, trackedByDay, trackedWeek } from "@/lib/day-numbers";
 import { momentum } from "@/lib/momentum";
 import { dayPlan } from "@/lib/day-plan";
 import PageHead from "./ui/PageHead";
@@ -16,6 +19,7 @@ import Icon from "./ui/Icon";
 import Button from "./ui/Button";
 import RailPanel from "./ui/RailPanel";
 import QuickAdd from "./QuickAdd";
+import BackupNotice from "./today/BackupNotice";
 import TodayKpis from "./today/TodayKpis";
 import MomentumCard from "./today/MomentumCard";
 import DaySchedule from "./today/DaySchedule";
@@ -31,6 +35,7 @@ const NOTEPAD_OPEN = "today-notepad:open";
 
 // The end-of-day wrap (Phase 10B); the button shows after the wrap-up hour.
 const wrapUpHref = "/wrap";
+const resetHref = "/wrap?reset=1";
 
 const skipKey = (todayISO: string) => `doem.today.skip.${todayISO}`;
 
@@ -54,7 +59,7 @@ function writeSkip(todayISO: string, ids: Set<string>) {
 }
 
 export default function Today() {
-  const { tasks, projects, timeEntries, running, ready, settings, patchSettings } = useTasks();
+  const { tasks, held, placed, projects, timeEntries, recentSegments, calendarEvents, running, ready, settings, patchSettings } = useTasks();
 
   // Null until the browser takes over, so the server never renders a date the
   // client would disagree with.
@@ -83,6 +88,7 @@ export default function Today() {
   );
 
   const runningTaskId = running?.taskId ?? null;
+  const reset = useWeeklyReset();
 
   if (!now) {
     return (
@@ -93,7 +99,17 @@ export default function Today() {
   }
 
   const layout = layoutToday(tasks, todayISO, now, runningTaskId, skipIds);
-  const cap = capacity(tasks, todayISO, now, settings);
+  // The list alone waits for a row that was just ticked; every number is real.
+  const listLayout =
+    held.size > 0 ? layoutToday(placed.tasks, todayISO, now, placed.runningTaskId, skipIds) : layout;
+  const cap = capacity(tasks, todayISO, now, settings, { entries: timeEntries, events: calendarEvents });
+  // The day's whole plan, finished tasks included. The KPI row and the week card share it.
+  const spent = minutesByTask(timeEntries, now);
+  const planned = plannedByDay(tasks, todayISO, 12, todayISO, spent);
+  const tracked = trackedByDay(recentSegments, todayISO, 12, now);
+  const trackedToday = tracked.at(-1) ?? 0;
+  const week = trackedWeek(recentSegments, todayISO, now);
+  const carriedCount = carriedTasks(tasks, todayISO).length;
   const openTasks = [
     ...(layout.upNext ? [layout.upNext.task] : []),
     ...layout.committed,
@@ -127,16 +143,25 @@ export default function Today() {
     });
   };
 
-  const showWrapUp = isPastWrap(now, withSettingsDefaults(settings).wrapHour);
+  // On its own day the reset takes the wrap's place: that page holds both.
+  const showWrapUp =
+    isPastWrap(now, withSettingsDefaults(settings).wrapHour) && !(reset.isToday && reset.done !== true);
 
   return (
     <PageHead
       workspaceTestId="today-workspace"
       title={fmtWeekday(todayISO)}
       dim={fmtDayLong(todayISO)}
-      subtitle={headline(openTasks.length, cap)}
+      subtitle={headline(cap, carriedCount)}
       actions={
         <>
+          {reset.offered && (
+            <a href={resetHref}>
+              <Button variant="chip" size="sm" tabIndex={-1}>
+                Weekly reset
+              </Button>
+            </a>
+          )}
           {showWrapUp && (
             <a href={wrapUpHref}>
               <Button variant="chip" size="sm" tabIndex={-1}>
@@ -157,7 +182,15 @@ export default function Today() {
         </>
       }
       headerExtra={
-        ready && <TodayKpis todayISO={todayISO} cap={cap} carriedCount={layout.carried.length} />
+        ready && (
+          <TodayKpis
+            cap={cap}
+            planned={planned}
+            tracked={tracked}
+            weekTracked={week.reduce((sum, m) => sum + m, 0)}
+            carriedCount={carriedCount}
+          />
+        )
       }
       rail={
         <>
@@ -173,9 +206,20 @@ export default function Today() {
               dayDone: cap.dayDone,
             })}
             todayISO={todayISO}
+            trackedToday={trackedToday}
           />
-          <DaySchedule plan={dayPlan({ open: planOpen, now, endHour: cap.endHour, runningTaskId })} />
-          <TrackedWeek todayISO={todayISO} />
+          <DaySchedule
+            plan={dayPlan({
+              open: planOpen,
+              now,
+              endHour: cap.endHour,
+              runningTaskId,
+              events: calendarEvents,
+              // Up next can be a carried-over task, which has no share of today.
+              minutesFor: (t) => leftOn(t, todayISO, todayISO, spent) || remainingMinutes(t, spent),
+            })}
+          />
+          <TrackedWeek todayISO={todayISO} plannedToday={planned.at(-1) ?? 0} tracked={week} />
           <RailPanel title="Notepad" collapsed={!collapsedModules.includes(NOTEPAD_OPEN)} onToggleCollapse={toggleNotepad}>
             <GeneralNote compact hideLabel />
           </RailPanel>
@@ -188,13 +232,15 @@ export default function Today() {
           900 and 1200 it shares one scrolling region with the stacked
           rail, see PageHead.tsx. */}
       <div data-testid="today-primary-pane" data-density="compact" className="flex min-w-0 flex-col gap-4">
+        <BackupNotice todayISO={todayISO} />
         <QuickAdd id="doem-quick-add" autoFocus={false} />
 
         <div>
           {view === "list" ? (
             <TodayCard
-              layout={layout}
+              layout={listLayout}
               todayISO={todayISO}
+            trackedToday={trackedToday}
               inboxCount={inboxCount(tasks, todayISO)}
               onSomethingElse={onSomethingElse}
             />

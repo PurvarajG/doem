@@ -17,7 +17,10 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   return handle(async () => {
     const b = v.body(await json(request));
-    const note = b.note === null || b.note === undefined ? null : v.str(b.note, "note");
+    if (b.resetDone !== undefined) {
+      return store.setResetDone(v.isoDate(b.day, "day"), v.bool(b.resetDone, "resetDone"));
+    }
+    const note = b.note === null || b.note === undefined ? null : v.notes(b.note, "Note");
     if (note !== null && note.length > 2000) v.fail("note must be 2000 characters or fewer");
     return store.saveDayReview(v.isoDate(b.day, "day"), {
       energy: v.energy(b.energy === undefined ? null : b.energy, "energy"),

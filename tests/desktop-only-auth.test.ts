@@ -11,7 +11,6 @@ function source(path: string): string {
 
 test("the desktop build contains no session or passcode entry points", () => {
   for (const path of [
-    "proxy.ts",
     "app/login/page.tsx",
     "app/api/auth/login/route.ts",
     "app/api/auth/logout/route.ts",
@@ -27,6 +26,8 @@ test("the desktop build contains no session or passcode entry points", () => {
   ]) {
     assert.equal(existsSync(resolve(root, path)), false, `${path} should not exist in the desktop app`);
   }
+  // proxy.ts was the passcode check. Now it only refuses requests from other sites.
+  assert.doesNotMatch(source("proxy.ts"), /session|passcode|cookie/i);
 });
 
 test("fresh desktop databases do not create passcode state", () => {

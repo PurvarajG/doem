@@ -7,13 +7,13 @@ import { fmt, fmtHours } from "@/lib/format";
 import { useTasks } from "@/lib/store-context";
 import type { Task } from "@/lib/types";
 
-/** The wrap's Done today card: header with focused total, visible struck-through rows. */
+/** The wrap's Done today card: header with tracked total, visible struck-through rows. */
 export default function WrapDone({
   tasks,
-  focusedMinutes,
+  trackedMinutes,
 }: {
   tasks: Task[];
-  focusedMinutes: number;
+  trackedMinutes: number;
 }) {
   const { reopenTask } = useTasks();
 
@@ -23,7 +23,7 @@ export default function WrapDone({
         icon={<Icon name="check" size={16} />}
         title="Done today"
         count={tasks.length}
-        right={<span className="font-mono">{`${fmtHours(focusedMinutes)} focused`}</span>}
+        right={<span className="font-mono">{`${fmtHours(trackedMinutes)} tracked`}</span>}
       />
       {tasks.length > 0 ? (
         <ul className="task-list px-2 pb-2">

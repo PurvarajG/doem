@@ -1,7 +1,8 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import DashboardTimeline from "@/components/today/DashboardTimeline";
 import TaskPanel from "@/components/TaskPanel";
+import { useTasks } from "@/lib/store-context";
 import { emptyWorkspace, makeProject, makeTask, renderWorkspace } from "./harness";
 
 vi.mock("@/lib/useNow", () => ({
@@ -39,7 +40,33 @@ function patchCalls(mock: ReturnType<typeof renderWorkspace>["mock"], taskId: st
   return mock.calls.filter((c) => c.method === "PATCH" && c.url === `/api/tasks/${taskId}`);
 }
 
+function UndoButton() {
+  const { undo, undoOffer } = useTasks();
+  return undoOffer ? <button onClick={() => void undo()}>Undo</button> : null;
+}
+
 describe("Today dashboard timeline — day-scale drag", () => {
+  test("Undo after a stretch brings back the single day and the due time", async () => {
+    const project = makeProject();
+    const task = makeTask({ scheduled: "2026-08-15", dueTime: "09:00", projectId: project.id, title: "Grows" });
+    const view = renderWorkspace(
+      <>
+        <DashboardTimeline todayISO="2026-08-14" span={5} />
+        <UndoButton />
+      </>,
+      emptyWorkspace({ projects: [project], tasks: [task] }),
+    );
+
+    await screen.findByRole("button", { name: "Grows" });
+    stubGrid(view.container);
+    const [, endHandle] = handlesOf(view.container.querySelector('[data-testid="timeline-bar"]')!);
+    drag(endHandle, DAY_CENTER[1], DAY_CENTER[3]);
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(patchCalls(view.mock, task.id)).toHaveLength(2));
+    expect(patchCalls(view.mock, task.id)[1].body).toEqual({ isComplex: false, dueTime: "09:00" });
+  });
+
   test("a plain click (no movement) still opens the task panel and sends no patch", async () => {
     const project = makeProject();
     const task = makeTask({ scheduled: "2026-08-15", projectId: project.id, title: "Ship timeline" });

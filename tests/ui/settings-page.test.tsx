@@ -40,6 +40,8 @@ describe("SettingsPage", () => {
     expect(container.querySelector("#projects")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Projects", level: 2 })).toBeTruthy();
     expect(await screen.findByText("No archived projects.")).toBeTruthy();
+    expect(nav.textContent).toContain("Your data");
+    expect(screen.getByRole("button", { name: "Export" })).toBeTruthy();
   });
 });
 

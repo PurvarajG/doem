@@ -6,7 +6,7 @@ import { fmt } from "@/lib/format";
 import type { DayPlan } from "@/lib/day-plan";
 import { useTasks } from "@/lib/store-context";
 
-/** The derived schedule for the rest of the day: placed tasks and the free gaps between them. */
+/** The derived schedule for the rest of the day: placed tasks and the calendar events and the open gaps between them. */
 export default function DaySchedule({ plan }: { plan: DayPlan }) {
   const { openTask } = useTasks();
 
@@ -24,7 +24,7 @@ export default function DaySchedule({ plan }: { plan: DayPlan }) {
           plan.blocks.map((block, i) => (
             <div
               key={`${block.kind}-${block.start}-${i}`}
-              className="grid grid-cols-[44px_1fr] items-center gap-3 text-meta"
+              className="grid grid-cols-[44px_minmax(0,1fr)] items-center gap-3 text-meta"
             >
               <span className="font-mono text-ink-3">{block.start}</span>
               {block.kind === "task" ? (
@@ -50,10 +50,18 @@ export default function DaySchedule({ plan }: { plan: DayPlan }) {
                     {fmt(block.minutes)}
                   </span>
                 </div>
+              ) : block.kind === "event" ? (
+                <div className="flex items-center justify-between gap-2 rounded-tab px-3 py-2 text-secondary text-ink-2 inset-ring inset-ring-line-2">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Icon name="cal" size={14} className="shrink-0" />
+                    <span className="truncate">{block.title}</span>
+                  </span>
+                  <span className="shrink-0 font-mono text-meta text-ink-3">{fmt(block.minutes)}</span>
+                </div>
               ) : (
                 <div className="flex items-center justify-between gap-2 rounded-tab px-3 py-2 text-secondary text-ink-3 inset-ring inset-ring-line-2">
                   <span className="min-w-0 truncate">
-                    {block.fits ? `Free, fits ${block.fits.title}` : "Free"}
+                    {block.fits ? `Open, fits ${block.fits.title}` : "Open"}
                   </span>
                   <span className="shrink-0 font-mono text-meta">{fmt(block.minutes)}</span>
                 </div>

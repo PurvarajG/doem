@@ -29,7 +29,7 @@ function mk(over: Partial<Task> = {}): Task {
 test("running beats committed beats due today beats priority 1", () => {
   const running = mk({ projectId: "a" });
   const committed = mk({ projectId: "b", committedOn: TODAY });
-  const due = mk({ projectId: "c", dueTime: "15:00" });
+  const due = mk({ projectId: "c", dueTime: "11:00" });
   const p1 = mk({ projectId: "d", priority: 1 });
   const order = rankSuggestions([p1, due, committed, running], NOW, running.id).map((s) => s.task.id);
   assert.deepEqual(order, [running.id, committed.id, due.id, p1.id]);
@@ -58,20 +58,36 @@ test("priority weights are 15, 8, 3", () => {
 });
 
 test("due today needs a due time and today's date", () => {
-  const timed = mk({ projectId: "a", dueTime: "15:30" });
+  const timed = mk({ projectId: "a", dueTime: "11:00" });
   const plain = mk({ projectId: "b", priority: 1 }); // 15
   const r = rankSuggestions([plain, timed], NOW, null);
   assert.equal(r[0].task.id, timed.id);
-  assert.deepEqual(r[0].reasons, ["Due 15:30"]);
+  assert.deepEqual(r[0].reasons, ["Due 11:00"]);
 });
 
 test("due time formats as 24-hour with two digits", () => {
-  const noon = mk({ dueTime: "12:00" });
+  const noon = mk({ dueTime: "12:00", minutes: 60 });
   assert.deepEqual(suggest([noon], NOW, null)?.reasons, ["Due 12:00"]);
   const morning = mk({ dueTime: "09:05" });
   assert.deepEqual(suggest([morning], NOW, null)?.reasons, ["Due 09:05"]);
   const mid = mk({ dueTime: "00:00" });
   assert.deepEqual(suggest([mid], NOW, null)?.reasons, ["Due 00:00"]);
+});
+
+test("a due time later today does not count yet, and loses a tie", () => {
+  const evening = mk({ projectId: "a", dueTime: "18:00", sortOrder: 1 });
+  const untimed = mk({ projectId: "b", minutes: 120, sortOrder: 2 });
+  const r = rankSuggestions([evening, untimed], NOW, null);
+  assert.deepEqual(r.map((s) => s.task.id), [untimed.id, evening.id]);
+  assert.deepEqual(r[1].reasons, []);
+});
+
+test("a due time counts once there is only its length and an hour to go", () => {
+  const reasons = (dueTime: string, minutes: number) =>
+    suggest([mk({ dueTime, minutes })], NOW, null)?.reasons;
+  assert.deepEqual(reasons("11:30", 30), ["Due 11:30"]);
+  assert.deepEqual(reasons("11:31", 30), []);
+  assert.deepEqual(reasons("13:00", 120), ["Due 13:00"]);
 });
 
 test("carried over rises from 10 at one day to 20 at seven days, flat after", () => {

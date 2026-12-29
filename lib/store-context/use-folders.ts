@@ -9,8 +9,10 @@ export type FoldersApi = {
   setFolders: React.Dispatch<React.SetStateAction<Folder[]>>;
   addFolder: (name: string) => Promise<Folder | null>;
   renameFolder: (id: string, name: string) => Promise<void>;
-  /** Removes the folder; its projects move back to the top level. */
-  deleteFolder: (id: string) => Promise<void>;
+  /** Removes the folder; its projects move back to the top level. False when it didn't save. */
+  deleteFolder: (id: string) => Promise<boolean>;
+  /** Puts a deleted folder back in its place, with the projects it held. */
+  restoreFolder: (folder: Folder, projectIds: string[]) => Promise<void>;
 };
 
 export function useFolders(
@@ -67,9 +69,29 @@ export function useFolders(
       });
       try {
         await request(`/api/folders/${id}`, { method: "DELETE" });
+        return true;
       } catch (error) {
         setFolders(beforeFolders);
         setProjects(beforeProjects);
+        onError((error as Error).message);
+        return false;
+      }
+    },
+    [onError, setProjects],
+  );
+
+  const restoreFolder = useCallback(
+    async (folder: Folder, projectIds: string[]) => {
+      try {
+        const saved = await request<Folder>(`/api/folders/${folder.id}`, {
+          method: "PUT",
+          body: JSON.stringify({ name: folder.name, sortOrder: folder.sortOrder, projectIds }),
+        });
+        setFolders((prev) => [...prev, saved].sort((a, b) => a.sortOrder - b.sortOrder));
+        setProjects((prev) =>
+          prev.map((p) => (projectIds.includes(p.id) && !p.folderId ? { ...p, folderId: saved.id } : p)),
+        );
+      } catch (error) {
         onError((error as Error).message);
       }
     },
@@ -77,7 +99,7 @@ export function useFolders(
   );
 
   return useMemo(
-    () => ({ folders, setFolders, addFolder, renameFolder, deleteFolder }),
-    [folders, addFolder, renameFolder, deleteFolder],
+    () => ({ folders, setFolders, addFolder, renameFolder, deleteFolder, restoreFolder }),
+    [folders, addFolder, renameFolder, deleteFolder, restoreFolder],
   );
 }

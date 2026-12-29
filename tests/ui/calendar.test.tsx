@@ -228,6 +228,7 @@ describe("day panel", () => {
     const field = screen.getByLabelText("New date for Standup");
     await userEvent.clear(field);
     await userEvent.type(field, "2026-03-18");
+    await userEvent.click(screen.getByRole("button", { name: "Move Standup" }));
 
     await waitFor(() =>
       expect(mock.calls).toContainEqual({

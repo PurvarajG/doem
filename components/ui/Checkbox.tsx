@@ -14,8 +14,8 @@ export interface CheckboxProps {
 }
 
 const BOX = {
-  md: "size-4.5 rounded-check before:-inset-[3px]",
-  sm: "size-4 rounded-check before:-inset-1",
+  md: "size-4.5 rounded-check before:size-[28px]",
+  sm: "size-4 rounded-check before:size-[24px]",
 } as const;
 
 export default function Checkbox({
@@ -48,11 +48,15 @@ export default function Checkbox({
         // The checkbox usually lives inside a clickable row. Toggling must not
         // also fire the row's onClick (which opens the task), so stop here.
         e.stopPropagation();
+        // Ticking a task removes its row, so a double-click's second click would
+        // land on the next task. detail counts clicks; the keyboard sends 0.
+        if (e.detail > 1) return;
         onCheckedChange(!checked);
       }}
       className={[
-        // The ::before overlay grows the hit area to 24px without moving the visual box.
-        "relative inline-grid flex-none place-items-center transition-[background-color,box-shadow] duration-150 ease-out before:absolute before:content-['']",
+        // The ::before overlay grows the hit area to 28px (24px for sm) without moving the
+        // visual box. In px, not spacing units, so it stays that size in Compact.
+        "relative inline-grid flex-none place-items-center transition-[background-color,box-shadow] duration-150 ease-out before:absolute before:top-1/2 before:left-1/2 before:-translate-1/2 before:content-['']",
         BOX[size],
         state,
         disabled ? "cursor-not-allowed" : "cursor-pointer",

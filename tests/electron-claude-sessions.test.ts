@@ -183,7 +183,7 @@ test("source has no write API and every open uses flags r", () => {
   for (const b of banned) assert.ok(!src.includes(b), `source contains ${b}`);
   const opens = src.match(/(createReadStream|\.open)\s*\([^)]*\)/g) ?? [];
   assert.ok(opens.length > 0);
-  for (const o of opens) assert.ok(/flags:\s*"r"/.test(o), `open without flags r: ${o}`);
+  for (const o of opens) assert.ok(/flags:\s*"r"|,\s*"r"/.test(o), `open without flags r: ${o}`);
 });
 
 test("a scan calls no write API and leaves mtimes alone", async () => {
@@ -246,4 +246,64 @@ test("waitingNotification copy", () => {
   assert.equal(waitingNotification({ ...base, lastPrompt: "x".repeat(300) }).body.length, 200);
   const n = waitingNotification(base);
   assert.ok(!/[–—·]/.test(n.title + n.body));
+});
+
+
+test("aborting a pending directory read starts no further filesystem operations", async () => {
+  let release!: (value: string[]) => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const held = new Promise<string[]>((resolve) => { release = resolve; });
+  const controller = new AbortController();
+  const readdir = mock.method(fs.promises, "readdir", (async () => { entered(); return held; }) as never);
+  const lstat = mock.method(fs.promises, "lstat", (async () => { throw new Error("unexpected metadata"); }) as never);
+  try {
+    const pending = scan("/synthetic", { signal: controller.signal });
+    await started;
+    controller.abort();
+    release(["project"]);
+    await pending;
+    assert.equal(lstat.mock.callCount(), 0, "metadata must not start after cancellation");
+    assert.equal(readdir.mock.callCount(), 1);
+  } finally { mock.restoreAll(); }
+});
+
+test("aborting a paused session stream closes it and starts no following file", async () => {
+  const { PassThrough } = await import("node:stream");
+  const root = fixture({ "p/a.jsonl": [user(iso(9), "one")], "p/b.jsonl": [user(iso(9), "two")] });
+  const stream = new PassThrough();
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const opened = mock.method(fs.promises, "open", (async () => ({ createReadStream: () => { entered(); return stream; }, close: async () => {} })) as never);
+  const controller = new AbortController();
+  try {
+    const pending = scan(root, { signal: controller.signal });
+    await started;
+    stream.write('{"type":"user"');
+    controller.abort();
+    await pending;
+    assert.equal(stream.destroyed, true);
+    assert.equal(opened.mock.callCount(), 1);
+  } finally { mock.restoreAll(); }
+});
+
+test("cancelling a pending file open closes the handle without starting a stream", async () => {
+  const root = fixture({ "p/a.jsonl": [user(iso(9), "one")] });
+  let release!: (value: unknown) => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const held = new Promise((resolve) => { release = resolve; });
+  let streams = 0;
+  let closed = 0;
+  mock.method(fs.promises, "open", (() => { entered(); return held; }) as never);
+  const controller = new AbortController();
+  try {
+    const pending = scan(root, { signal: controller.signal });
+    await started;
+    controller.abort();
+    release({ createReadStream: () => { streams++; }, close: async () => { closed++; } });
+    await pending;
+    assert.equal(streams, 0);
+    assert.equal(closed, 1);
+  } finally { mock.restoreAll(); }
 });

@@ -27,7 +27,7 @@ export function parsedChips(
     chips.push({ key: "date", text: p.scheduled ? fmtDate(p.scheduled, today) : "No date" });
   }
   if (p.dueTime) chips.push({ key: "time", text: fmtTime(p.dueTime) });
-  if (p.minutes !== undefined) chips.push({ key: "est", text: fmt(p.minutes) });
+  if (!p.noEstimate) chips.push({ key: "est", text: fmt(p.minutes) });
   if (p.priority) chips.push({ key: "prio", text: PRIORITY_NAME[p.priority] });
   let unknownProject: string | null = null;
   if (p.projectName) {
@@ -59,8 +59,8 @@ export default function BrainDumpPreview({
       <h2 className="text-title font-medium text-ink">Add {lines.length} tasks?</h2>
       <ul className="flex flex-col gap-2">
         {lines.map((line, i) => {
-          const p = parseQuickAdd(line, new Date(), { dateOrder });
-          const { chips } = parsedChips(p, projects);
+          const p = parseQuickAdd(line, new Date(), { dateOrder, projects });
+          const { chips, unknownProject } = parsedChips(p, projects);
           return (
             <li key={`${i}-${line}`} className="flex flex-wrap items-center gap-2 text-body text-ink">
               <span className="min-w-0 flex-1 truncate">{p.title || line}</span>
@@ -69,6 +69,7 @@ export default function BrainDumpPreview({
                   {c.text}
                 </span>
               ))}
+              {unknownProject && <span className={chipClass("accent")}>New project: {unknownProject}</span>}
             </li>
           );
         })}

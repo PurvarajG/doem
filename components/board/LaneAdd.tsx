@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { toISODate } from "@/lib/parse";
 import { useTasks } from "@/lib/store-context";
 import Icon from "@/components/ui/Icon";
 
@@ -26,7 +27,7 @@ export function LaneAddInput({
   scheduled: string;
   onClose: () => void;
 }) {
-  const { addTask } = useTasks();
+  const { addTask, announce } = useTasks();
   const [draft, setDraft] = useState("");
 
   return (
@@ -46,7 +47,11 @@ export function LaneAddInput({
           if (e.key !== "Enter" || !draft.trim()) return;
           const text = draft;
           setDraft("");
-          await addTask(text, { scheduled }).catch(() => {});
+          const created = await addTask(text, { scheduled }).catch(() => {
+            setDraft((now) => now || text);
+            return null;
+          });
+          if (created && created.scheduled === toISODate(new Date())) announce(`Added “${created.title}” to today.`);
         }}
         className="h-10 w-full rounded-tab bg-surface px-3 text-body ring-1 ring-line placeholder:text-ink-3"
       />

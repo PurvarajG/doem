@@ -1,6 +1,6 @@
 import { store } from "@/lib/store";
 import { parseQuickAdd, toISODate } from "@/lib/parse";
-import type { DateOrder, TaskInput } from "@/lib/types";
+import type { DateOrder, Project, TaskInput } from "@/lib/types";
 import * as v from "@/lib/validate";
 
 /**
@@ -9,20 +9,27 @@ import * as v from "@/lib/validate";
  */
 export async function toInput(
   raw: unknown,
-  opts: { dateOrder: DateOrder | undefined; fallback: string | null | undefined },
+  opts: { dateOrder: DateOrder | undefined; projects: Project[]; fallback: string | null | undefined },
 ): Promise<{ input: TaskInput; commit: boolean }> {
   const b = v.body(raw);
   const today = toISODate(new Date());
 
   // Two ways in: a raw line to parse (web quick-add, Telegram) or explicit fields.
   const parsed = b.text
-    ? parseQuickAdd(v.nonEmpty(b.text, "text", 1000), new Date(), { dateOrder: opts.dateOrder })
+    ? parseQuickAdd(v.nonEmpty(b.text, "A task", v.LINE_MAX), new Date(), opts)
     : null;
 
+  // Checked before the project, so a refused line never leaves a new project behind.
+  const title = parsed ? v.within(parsed.title, "A title", v.TITLE_MAX) : v.nonEmpty(b.title, "Title", v.TITLE_MAX);
+
   const projectName = parsed?.projectName ?? v.optionalStr(b.projectName, "projectName", 120);
-  const projectId = projectName
-    ? (await store.findOrCreateProjectByName(projectName)).id
-    : v.optionalUuid(b.projectId, "projectId");
+  const chosenId = v.optionalUuid(b.projectId, "projectId");
+  // Two projects can share a name; the id then says which one was chosen.
+  const chosen = opts.projects.find((p) => p.id === chosenId && !p.archived);
+  const projectId =
+    projectName && chosen?.name.toLowerCase() !== projectName.toLowerCase()
+      ? (await store.findOrCreateProjectByName(projectName)).id
+      : chosenId;
 
   let scheduled: string | null;
   if (parsed) {
@@ -35,8 +42,8 @@ export async function toInput(
   }
 
   const input: TaskInput = {
-    title: parsed?.title ?? v.nonEmpty(b.title, "Title", 500),
-    notes: parsed?.notes ?? v.optionalStr(b.notes, "notes"),
+    title,
+    notes: parsed?.notes ?? (b.notes ? v.notes(b.notes, "Notes") : undefined),
     projectId,
     // A named column only makes sense alongside the project that owns it.
     stageId: projectId ? v.optionalUuid(b.stageId, "stageId") : undefined,
@@ -44,6 +51,7 @@ export async function toInput(
     scheduled,
     dueTime: parsed?.dueTime ?? v.optionalTime(b.dueTime, "dueTime"),
     minutes: parsed?.minutes ?? v.duration(b.minutes, "minutes"),
+    noEstimate: parsed?.noEstimate,
     priority: parsed?.priority ?? (b.priority !== undefined ? v.priority(b.priority, "priority") : 0),
     recurrence: parsed?.recurrence ?? (b.recurrence ? v.recurrence(b.recurrence, "recurrence") : undefined),
     startOn: parsed?.startOn ?? v.optionalNullableIsoDate(b.startOn, "startOn"),

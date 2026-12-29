@@ -1,6 +1,7 @@
 import * as activities from "./activities";
 import * as categories from "./categories";
 import * as dayReviews from "./day-reviews";
+import * as exporting from "./export";
 import * as folders from "./folders";
 import * as boardTemplates from "./board-templates";
 import * as note from "./note";
@@ -39,4 +40,5 @@ export const store = {
   ...trackingSettings,
   ...taskLinks,
   ...dayReviews,
+  ...exporting,
 };

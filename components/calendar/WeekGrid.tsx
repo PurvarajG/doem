@@ -3,7 +3,15 @@
 import { useRef } from "react";
 import { useTasks } from "@/lib/store-context";
 import { WEEKDAY_LABELS, type CalendarDay } from "@/lib/calendar";
-import { layoutLanes, minutesToHHMM, plannedBlocks, trackedBlocks, type PlacedBlock } from "@/lib/calendar-blocks";
+import {
+  externalTime,
+  layoutLanes,
+  meetingBlocks,
+  minutesToHHMM,
+  plannedBlocks,
+  trackedBlocks,
+  type PlacedBlock,
+} from "@/lib/calendar-blocks";
 import { fmtDate, fmtTime, fmtWeekday } from "@/lib/format";
 import type { ExternalEvent } from "@/lib/icloud";
 import { useNow } from "@/lib/useNow";
@@ -16,13 +24,6 @@ const PX = CAL_PX_PER_HOUR;
 const BODY_HEIGHT = DAY_WINDOW_HOURS * PX;
 const GRID = "grid grid-cols-[64px_repeat(7,minmax(0,1fr))]";
 const SHORT_MINUTES = 42;
-const EXTERNAL_DEFAULT_MINUTES = 30;
-
-function minutesOfDay(iso: string, dayISO: string): number {
-  const [y, m, d] = dayISO.split("-").map(Number);
-  const dayStart = new Date(y, m - 1, d).getTime();
-  return Math.round((new Date(iso).getTime() - dayStart) / 60_000);
-}
 
 /**
  * The week calendar from soft.html `.calcard`: a head row, an optional
@@ -77,7 +78,7 @@ export default function WeekGrid({
 
   const nowMin = now ? now.getHours() * 60 + now.getMinutes() : null;
 
-  function renderBlock(day: CalendarDay, b: PlacedBlock) {
+  function renderBlock(day: CalendarDay, b: PlacedBlock, event?: ExternalEvent) {
     const height = Math.max(18, ((b.endMin - b.startMin) / 60) * PX - 4);
     const short = b.endMin - b.startMin < SHORT_MINUTES;
     const tracked = b.kind === "tracked";
@@ -92,13 +93,27 @@ export default function WeekGrid({
       width: `calc(${100 / b.lanes}% - 8px)`,
       right: "auto",
     };
+    if (event) {
+      return (
+        <div
+          key={b.key}
+          data-external-event
+          title={`${event.title}, ${externalTime(event)} (Apple Calendar)`}
+          className={`cal-ev is-external ${short ? "is-short" : ""}`}
+          style={style}
+        >
+          <span className="cal-ev-title">{event.title}</span>
+          {!short && <span className="cal-ev-time block">{externalTime(event)}</span>}
+        </div>
+      );
+    }
+    const time = `${fmtTime(minutesToHHMM(b.startMin))} to ${b.running ? "now" : fmtTime(minutesToHHMM(b.endMin))}`;
+    const label = `${b.title}, ${tracked ? "tracked" : "planned"} ${time}${!tracked && b.done ? ", done" : ""}`;
     const content = (
       <>
         <span className="cal-ev-title">{b.title}</span>
         {!short && (
-          <span className="cal-ev-time block">
-            {fmtTime(minutesToHHMM(b.startMin))} to {b.running ? "now" : fmtTime(minutesToHHMM(b.endMin))}
-          </span>
+          <span className="cal-ev-time block">{time}</span>
         )}
       </>
     );
@@ -106,7 +121,15 @@ export default function WeekGrid({
       const taskId = b.taskId;
       if (taskId) {
         return (
-          <button key={b.key} type="button" title={b.title} className={classes} style={style} onClick={() => openTask(taskId)}>
+          <button
+            key={b.key}
+            type="button"
+            aria-label={label}
+            title={b.title}
+            className={classes}
+            style={style}
+            onClick={() => openTask(taskId)}
+          >
             {content}
           </button>
         );
@@ -123,10 +146,11 @@ export default function WeekGrid({
         data-task-id={b.taskId ?? undefined}
         type="button"
         draggable
+        aria-label={label}
         title={b.title}
         className={`${classes} ${dragTaskId === b.taskId ? "opacity-40" : ""}`}
         style={style}
-        onDragStart={(e) => b.taskId && startDrag(e, b.taskId)}
+        onDragStart={(e) => b.taskId && startDrag(e, b.taskId, day.iso)}
         onDragEnd={endDrag}
         onClick={() => b.taskId && openTask(b.taskId)}
       >
@@ -187,7 +211,7 @@ export default function WeekGrid({
                       dragTaskId === task.id ? "opacity-40" : ""
                     }`}
                     style={cssVar(task.projectId)}
-                    onDragStart={(e) => startDrag(e, task.id)}
+                    onDragStart={(e) => startDrag(e, task.id, day.iso)}
                     onDragEnd={endDrag}
                     onClick={() => openTask(task.id)}
                   >
@@ -224,11 +248,12 @@ export default function WeekGrid({
           <HourRail variant="calendar" windowStartHour={0} windowHours={DAY_WINDOW_HOURS} height={BODY_HEIGHT} className="w-16 shrink-0" />
           {days.map((day) => {
             const dayTasks = tasksByDate.get(day.iso) ?? [];
+            const meetings = meetingBlocks((externalByDate?.get(day.iso) ?? []).filter((e) => !e.allDay), day.iso);
             const blocks = layoutLanes([
+              ...meetings.blocks,
               ...plannedBlocks(day.iso, dayTasks),
               ...(now ? trackedBlocks(day.iso, timeEntries, running, tasks, now) : []),
             ]);
-            const timedExternal = (externalByDate?.get(day.iso) ?? []).filter((e) => !e.allDay);
             return (
               <div
                 key={day.iso}
@@ -238,26 +263,7 @@ export default function WeekGrid({
                 style={{ height: BODY_HEIGHT }}
                 {...dropProps(day.iso)}
               >
-                {blocks.map((b) => renderBlock(day, b))}
-                {timedExternal.map((event) => {
-                  const start = Math.max(0, minutesOfDay(event.start, day.iso));
-                  const rawEnd = minutesOfDay(event.end, day.iso);
-                  const len = rawEnd > start ? Math.min(1440, rawEnd) - start : EXTERNAL_DEFAULT_MINUTES;
-                  return (
-                    <div
-                      key={event.id}
-                      data-external-event
-                      title={event.title}
-                      className="cal-ev is-external is-short"
-                      style={{
-                        top: (start / 60) * PX + 2,
-                        height: Math.max(18, (len / 60) * PX - 4),
-                      }}
-                    >
-                      <span className="cal-ev-title">{event.title}</span>
-                    </div>
-                  );
-                })}
+                {blocks.map((b) => renderBlock(day, b, meetings.byKey.get(b.key)))}
                 {day.iso === todayISO && nowMin !== null && (
                   <div className="cal-nowline" style={{ top: (nowMin / 60) * PX }} />
                 )}

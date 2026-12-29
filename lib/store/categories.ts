@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction } from "../db";
-import type { Category, CategoryInput } from "../types";
+import { FOCUS_WORK_CATEGORY_ID, type Category, type CategoryInput } from "../types";
 import { db, rowToCategory, type CategoryRow, type Q } from "./rows";
 
-/** Thrown when deleting a category that still has segments; APIs map it to 409. */
+/** Thrown when deleting a category that is still needed; APIs map it to 409. */
 export class CategoryInUse extends Error {}
 
 export async function listCategories(): Promise<Category[]> {
@@ -66,6 +66,10 @@ export async function archiveCategory(id: string): Promise<Category | null> {
 }
 
 export async function deleteCategory(id: string): Promise<boolean> {
+  // Every task timer falls back to this row (see resolveTaskCategoryId).
+  if (id === FOCUS_WORK_CATEGORY_ID) {
+    throw new CategoryInUse("Task timers use this category. Rename it or archive it instead");
+  }
   return withTransaction(async (tx) => {
     const [{ n }] = await tx.query<{ n: number }>(
       `select count(*)::int as n from segments where category_id = $1`,

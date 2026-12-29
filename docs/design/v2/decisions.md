@@ -9,7 +9,7 @@ These are the owner's answers to "Questions for the owner" in `REPORT.md`. Where
 | 5 | Build the Board tab on Today: List, Board, Day | New work; it was cut from the plan |
 | 10 | Today cap: default 3, adjustable in Settings | Add a setting |
 | 10 | Claude Code awareness is ON by default | Flip the `claudeAwareness` default in `SETTINGS_DEFAULTS` |
-| 4 | Composer hint chips are always visible, not only when the composer is empty | Small change |
+| 4 | Composer hint chips are always visible, not only when the composer is empty. **Changed 2026-12-27:** they hide from the second recognised detail, or once a new project is named, so the typed task stays readable | Small change; the 2026-12-27 change ships in 1.2.0 |
 | 12 | Over capacity is red, like the mockup | Change the bar and the "Over by" text |
 | 13 | Next 7 days shows List, Board and Calendar chips, like the mockup | Add the List and Board views |
 | 16 | Remove the lane "..." menu on the board | Remove it |

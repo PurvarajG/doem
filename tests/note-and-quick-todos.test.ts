@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
+import { PUT } from "../app/api/note/route";
 import { freshDb, type TestDb } from "./helpers/db";
 
 let db: TestDb;
@@ -18,6 +19,17 @@ test("the general note is a singleton that saves and reloads", async () => {
 
   await db.store.saveNote("Ship the board, then the calendar");
   assert.equal((await db.query(`select id from general_note`)).length, 1);
+});
+
+test("a notepad that is too long is refused, not cut", async () => {
+  await db.store.saveNote("Keep me");
+
+  const res = await PUT(
+    new Request("https://app.test/api/note", { method: "PUT", body: JSON.stringify({ body: "x".repeat(100_009) }) }),
+  );
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, "The notepad can be up to 100,000 characters. This has 100,009");
+  assert.equal((await db.store.getNote()).body, "Keep me");
 });
 
 test("quick to-dos add, edit, complete, reorder, and delete", async () => {

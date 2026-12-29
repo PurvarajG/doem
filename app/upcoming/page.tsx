@@ -26,7 +26,7 @@ export default function UpcomingPage() {
 }
 
 function Upcoming() {
-  const { tasks, settings, ready, running, rescheduleTasks } = useTasks();
+  const { tasks, placed, timeEntries, calendarEvents, settings, ready, running, rescheduleTasks } = useTasks();
   const router = useRouter();
   const params = useSearchParams();
   const tab: "list" | "board" = params.get("view") === "board" ? "board" : "list";
@@ -36,7 +36,7 @@ function Upcoming() {
 
   const view = useMemo(() => {
     if (!now) return null;
-    const rows = weekRows(tasks, todayISO, now, settings);
+    const rows = weekRows(tasks, todayISO, now, settings, { entries: timeEntries, events: calendarEvents });
     const carried = carriedTasks(tasks, todayISO);
     const used = new Set<string>();
     const planIts = rows.map((row) => {
@@ -45,7 +45,17 @@ function Upcoming() {
       return pick;
     });
     return { rows, carried, planIts };
-  }, [tasks, settings, now, todayISO, runningTaskId]);
+  }, [tasks, timeEntries, calendarEvents, settings, now, todayISO, runningTaskId]);
+
+  // The list alone waits for a row that was just ticked; every number is real.
+  const list = useMemo(() => {
+    if (!now || !view) return null;
+    const shown = weekRows(placed.tasks, todayISO, now, settings);
+    return {
+      rows: view.rows.map((row, i) => ({ ...row, tasks: shown[i].tasks })),
+      carried: carriedTasks(placed.tasks, todayISO),
+    };
+  }, [view, placed, settings, now, todayISO]);
 
   const onChange = useCallback(
     (next: WeekView) => {
@@ -78,7 +88,7 @@ function Upcoming() {
       subtitle={view ? weekHeadline(view.rows, view.carried.length) : undefined}
       actions={actions}
     >
-      {ready && view ? (
+      {ready && view && list ? (
         tab === "board" ? (
           <WeekBoard
             rows={view.rows}
@@ -89,8 +99,8 @@ function Upcoming() {
           />
         ) : (
           <div data-tour="week" className="flex flex-col gap-3">
-            <CarriedRow tasks={view.carried} todayISO={todayISO} />
-            {view.rows.map((row, i) => (
+            <CarriedRow tasks={list.carried} todayISO={todayISO} />
+            {list.rows.map((row, i) => (
               <DayRow
                 key={row.date}
                 row={row}

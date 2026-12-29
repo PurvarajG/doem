@@ -7,7 +7,7 @@ function nowrap(text: string) {
 }
 
 export default function WeekNumbers({ numbers }: { numbers: Numbers }) {
-  const { done, focusedMinutes, accuracy } = numbers;
+  const { done, trackedMinutes, accuracy } = numbers;
   return (
     <section aria-label="This week">
       <ul className="m-0 grid list-none grid-cols-1 gap-4 p-0 shell:grid-cols-3">
@@ -20,8 +20,8 @@ export default function WeekNumbers({ numbers }: { numbers: Numbers }) {
         />
         <Kpi
           as="li"
-          label="Focused"
-          value={nowrap(fmtHours(focusedMinutes))}
+          label="Tracked"
+          value={nowrap(fmtHours(trackedMinutes))}
           foot={{ label: nowrap("Last 7 days"), value: "" }}
         />
         <Kpi

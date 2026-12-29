@@ -26,11 +26,14 @@ export default function PostponeButton({
   todayISO,
   onTomorrow,
   variant = "icon",
+  size = "md",
 }: {
   task: Task;
   todayISO: string;
   onTomorrow?: () => void;
   variant?: "icon" | "ghost" | "pick";
+  /** Of the "pick" button, to match the buttons beside it. */
+  size?: "sm" | "md";
 }) {
   const { rescheduleTasks } = useTasks();
   const [open, setOpen] = useState(false);
@@ -41,7 +44,8 @@ export default function PostponeButton({
 
   const choices = useMemo<Choice[]>(() => {
     const days: Choice[] = [];
-    if (pick) days.push({ id: "tomorrow", label: "Tomorrow", day: addDays(todayISO, 1) });
+    // Listed in every form: the D key opens this list without a click on the button.
+    days.push({ id: "tomorrow", label: "Tomorrow", day: addDays(todayISO, 1) });
     for (let n = 2; n <= 7; n++) {
       const iso = addDays(todayISO, n);
       days.push({ id: iso, label: fmtDate(iso), day: iso });
@@ -122,6 +126,8 @@ export default function PostponeButton({
 
   const triggerProps = {
     ref: triggerRef,
+    /** How the D key finds this button, in all three forms. */
+    "data-pick-day": "",
     "aria-haspopup": "menu" as const,
     "aria-expanded": open,
     "aria-controls": open ? menuId : undefined,
@@ -139,7 +145,7 @@ export default function PostponeButton({
   return (
     <>
       {pick ? (
-        <Button variant="chip" size="md" {...triggerProps}>
+        <Button variant="chip" size={size} {...triggerProps}>
           <Icon name="cal" size={14} />
           Pick a day
         </Button>

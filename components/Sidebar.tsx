@@ -7,7 +7,7 @@ import { useTasks } from "@/lib/store-context";
 import { useNow } from "@/lib/useNow";
 import { toISODate } from "@/lib/parse";
 import { inboxCount } from "@/lib/today";
-import { buildWeekPlan, weekMetrics } from "@/lib/week-capacity";
+import { weekTaskCount } from "@/lib/day-numbers";
 import Icon, { type IconName } from "./ui/Icon";
 import IconButton from "./ui/IconButton";
 import DoemMark from "./DoemMark";
@@ -75,13 +75,7 @@ function NavLinks() {
         : null,
     [tasks, todayISO],
   );
-  const weekCount = useMemo(
-    () =>
-      todayISO
-        ? weekMetrics(tasks, todayISO, buildWeekPlan(tasks, todayISO, settings)).taskCount
-        : null,
-    [tasks, todayISO, settings],
-  );
+  const weekCount = useMemo(() => (todayISO ? weekTaskCount(tasks, todayISO) : null), [tasks, todayISO]);
   const inbox = useMemo(() => (todayISO ? inboxCount(tasks, todayISO) : null), [tasks, todayISO]);
   const counts: Record<string, number | null> = { today: todayCount, inbox, upcoming: weekCount };
 

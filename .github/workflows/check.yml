@@ -1,0 +1,46 @@
+name: Check
+
+# Runs on every pull request, and release.yml calls it before it builds.
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Types, lint, tests and version
+    runs-on: macos-15
+
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # A fresh checkout has no route types yet, and the type check needs them.
+      - name: Generate route types
+        run: npx next typegen
+
+      - name: Check types
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Interface tests
+        run: npm run test:ui
+
+      - name: Check the version
+        run: node scripts/check-version.mjs

@@ -97,6 +97,14 @@ describe("CommandPalette", () => {
     expect(push).toHaveBeenCalledWith("/calendar");
   });
 
+  it("opens the weekly reset on any day", async () => {
+    setup();
+    cmdK();
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "reset" } });
+    fireEvent.click(screen.getByRole("option", { name: "Weekly reset" }));
+    expect(push).toHaveBeenCalledWith("/wrap?reset=1");
+  });
+
   it("New task pushes the root", async () => {
     setup();
     cmdK();

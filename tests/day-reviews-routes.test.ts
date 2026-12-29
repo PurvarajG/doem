@@ -58,3 +58,15 @@ test("PUT rejects a bad energy, bad day, and an over-long note", async () => {
     assert.equal((await PUT(req("/api/day-reviews", body(bad, "PUT")))).status, 400, JSON.stringify(bad).slice(0, 60));
   }
 });
+
+test("PUT resetDone marks the reset finished and leaves energy and note alone", async () => {
+  await PUT(req("/api/day-reviews", body({ day: "2026-05-10", energy: 2, note: "calm" }, "PUT")));
+  const res = await PUT(req("/api/day-reviews", body({ day: "2026-05-10", resetDone: true }, "PUT")));
+  assert.equal(res.status, 200);
+  const [saved] = await (await GET(req("/api/day-reviews?from=2026-05-10&to=2026-05-10"))).json();
+  assert.ok(saved.resetDoneAt);
+  assert.equal(saved.energy, 2);
+  assert.equal(saved.note, "calm");
+  const bad = await PUT(req("/api/day-reviews", body({ day: "2026-05-10", resetDone: "yes" }, "PUT")));
+  assert.equal(bad.status, 400);
+});

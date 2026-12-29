@@ -81,13 +81,24 @@ function daysInMonth(y: number, m0: number): number {
  * Add whole months, clamping the day to the target month's length (31 Jan + 1
  * month = 28/29 Feb). Callers that step repeatedly compute each step from the
  * ORIGINAL date, so 31 Jan monthly goes 28/29 Feb, 31 Mar, 30 Apr, 31 May.
+ * `day` aims for another day of the month than the date's own.
  */
-function addMonthsClamped(iso: string, months: number): string {
+function addMonthsClamped(iso: string, months: number, day?: number): string {
   const [y, m, d] = iso.split("-").map(Number);
   const total = m - 1 + months;
   const ty = y + Math.floor(total / 12);
   const tm = ((total % 12) + 12) % 12;
-  return toISODate(new Date(ty, tm, Math.min(d, daysInMonth(ty, tm))));
+  return toISODate(new Date(ty, tm, Math.min(day ?? d, daysInMonth(ty, tm))));
+}
+
+/**
+ * The day of the month a monthly step aims for. `r.day` counts only while the
+ * date is still at the month end a shorter month pulled it back to, so a task
+ * the user has since moved follows its new date.
+ */
+function anchorDay(iso: string, r: Recurrence): number {
+  const [y, m, d] = iso.split("-").map(Number);
+  return r.day && r.day > d && d === daysInMonth(y, m - 1) ? r.day : d;
 }
 
 /**
@@ -95,7 +106,8 @@ function addMonthsClamped(iso: string, months: number): string {
  *  - from "schedule" (or absent): the k-th step from `fromISO` (computed from the
  *    original date, never chained), with k the smallest value >= 1 that lands
  *    strictly after `todayISO`. A task finished late rolls forward instead of
- *    landing in the past. Monthly clamps to the month's last day (31 Jan -> 28/29 Feb -> 31 Mar).
+ *    landing in the past. Monthly aims for the anchor day and clamps to the month's last
+ *    day (31 Jan -> 28/29 Feb -> 31 Mar).
  *  - from "done": exactly one step counted from `todayISO`.
  */
 export function nextOccurrence(fromISO: string, r: Recurrence, todayISO: string): string {
@@ -114,11 +126,31 @@ export function nextOccurrence(fromISO: string, r: Recurrence, todayISO: string)
   const [y2, m2] = todayISO.split("-").map(Number);
   const monthsApart = (y2 - y1) * 12 + (m2 - m1);
   let k = Math.max(1, Math.floor(monthsApart / step) - 1);
+  const anchor = anchorDay(fromISO, r);
   for (;;) {
-    const candidate = addMonthsClamped(fromISO, k * step);
+    const candidate = addMonthsClamped(fromISO, k * step, anchor);
     if (candidate > todayISO) return candidate;
     k++;
   }
+}
+
+/**
+ * The next date, and the rule its copy carries. `day` is set only while that
+ * date falls short of the anchor, so the copy after it can return to it.
+ */
+export function nextRepeat(
+  fromISO: string,
+  recurrence: Recurrence,
+  todayISO: string,
+): { scheduled: string; recurrence: Recurrence } {
+  const scheduled = nextOccurrence(fromISO, recurrence, todayISO);
+  const rule = { ...recurrence };
+  delete rule.day;
+  if (rule.freq === "monthly" && rule.from !== "done") {
+    const anchor = anchorDay(fromISO, recurrence);
+    if (Number(scheduled.slice(8)) < anchor) rule.day = anchor;
+  }
+  return { scheduled, recurrence: rule };
 }
 
 const MONTHS: Record<string, number> = {
@@ -191,7 +223,7 @@ export function monthDayPair(a: string, b: string, todayISO: string): string | n
  * One-word date tokens, lowercased by the caller or not (we lowercase here).
  * Used by the quick-add day slot and by `from:` / `until:`.
  *
- *   today tod tomorrow tmrw tom
+ *   today tomorrow tmrw
  *   mon..sun (full or abbreviated)   the next one, never today
  *   +3d +2w +1m                      days / weeks / months out (month clamps)
  *   nov12 12nov                      month and day; past this year = next year
@@ -209,8 +241,8 @@ export function parseDateToken(
   dateOrder: DateOrder = "dmy",
 ): string | null {
   const t = token.toLowerCase();
-  if (t === "today" || t === "tod") return todayISO;
-  if (t === "tomorrow" || t === "tmrw" || t === "tom") return addDays(todayISO, 1);
+  if (t === "today") return todayISO;
+  if (t === "tomorrow" || t === "tmrw") return addDays(todayISO, 1);
 
   const rel = /^\+(\d+)([dwm])$/.exec(t);
   if (rel) {
@@ -257,184 +289,241 @@ export function parseDateToken(
 
 export type ParsedQuickAdd = Omit<TaskInput, "projectId" | "scheduled"> & {
   projectName?: string;
-  /** undefined: no day was typed (caller decides the default). null: nodate / inbox. */
+  /** undefined: no day was typed (caller decides the default). null: nodate. */
   scheduled?: string | null;
   startOn?: string;
   expiresOn?: string;
   /** Reminder lead time in minutes (parse only). */
   reminderMinutes?: number;
   commit?: boolean;
+  /** Where in the typed line the words that became details sit, in order. */
+  taken: { start: number; end: number; project?: boolean }[];
 };
+
+/** What one detail in the line sets. A tag adds to the list; anything else replaces an earlier value. */
+type Detail = {
+  /** How many words it uses. */
+  words: number;
+  set: Partial<Omit<ParsedQuickAdd, "title" | "tags" | "taken">> & { tag?: string };
+  /** Also an everyday word ("sun cream", "3d model"), so it only counts at the end of the line. */
+  endOnly?: boolean;
+};
+
+/** Weekday short forms that are ordinary words too. */
+const EVERYDAY_WEEKDAYS = new Set(["sun", "sat"]);
+
+type ParseOptions = {
+  dateOrder?: DateOrder;
+  /** So that #name can reach a name with spaces. Archived ones never match. */
+  projects?: { name: string; archived?: boolean }[];
+};
+
+/**
+ * The project a #word starts: `#"any name"`, else the longest existing name the
+ * line spells out, else the one word. A bare number ("bug #12") is only a
+ * project when one has that name.
+ */
+function readProject(words: string[], i: number, projects: ParseOptions["projects"]): Detail | null {
+  if (words[i].startsWith('#"')) {
+    const last = words.findIndex((w, at) => at >= i && w.endsWith('"') && (at > i || w.length > 3));
+    const projectName = words.slice(i, last + 1).join(" ").slice(2, -1).trim();
+    if (projectName) return { words: last - i + 1, set: { projectName } };
+  }
+  let best: Detail | null = null;
+  for (const { name, archived } of projects ?? []) {
+    const parts = name.trim().split(/\s+/);
+    const typed = words.slice(i, i + parts.length).join(" ").slice(1);
+    if (archived || typed.toLowerCase() !== parts.join(" ").toLowerCase()) continue;
+    if (parts.length > (best?.words ?? 0)) best = { words: parts.length, set: { projectName: name } };
+  }
+  if (best) return best;
+  return /^#\d*$/.test(words[i]) ? null : { words: 1, set: { projectName: words[i].slice(1) } };
+}
+
+/** "in 1m" to "in 3m" are months. */
+const MAX_IN_MONTHS = 3;
+
+/** The detail starting at `words[i]`, or null when that word belongs to the title. */
+function readDetail(words: string[], i: number, todayISO: string, opts: ParseOptions): Detail | null {
+  const dateOrder = opts.dateOrder ?? "dmy";
+  const word = words[i];
+  const lower = word.toLowerCase();
+  const nextLower = words[i + 1]?.toLowerCase();
+
+  // "in 30m" means minutes to a person and months here: neither is guessed.
+  const inMonths = words[i - 1]?.toLowerCase() === "in" ? /^(\d+)m$/.exec(lower) : null;
+  if (inMonths && Number(inMonths[1]) > MAX_IN_MONTHS) return null;
+
+  if (word.startsWith("#")) return readProject(words, i, opts.projects);
+  if (lower.startsWith("@") && word.length > 1) return { words: 1, set: { tag: lower.slice(1) } };
+
+  const p = /^p([123])$/.exec(lower);
+  if (p) return { words: 1, set: { priority: Number(p[1]) as Priority } };
+
+  const rem = /^!(\d+)(m|h)$/.exec(lower);
+  if (rem) return { words: 1, set: { reminderMinutes: Number(rem[1]) * (rem[2] === "h" ? 60 : 1) } };
+
+  if (word === "*") return { words: 1, set: { commit: true } };
+
+  const bound = /^(from|until):(.+)$/.exec(lower);
+  if (bound) {
+    const date = parseDateToken(bound[2], todayISO, dateOrder);
+    if (date) return { words: 1, set: bound[1] === "from" ? { startOn: date } : { expiresOn: date } };
+  }
+
+  if (lower === "nodate") return { words: 1, set: { scheduled: null } };
+
+  // Two-word day forms.
+  if (nextLower !== undefined) {
+    if (lower === "next" && nextLower === "week") {
+      return { words: 2, set: { scheduled: parseDateToken("nextweek", todayISO)! } };
+    }
+    const inRel = lower === "in" ? /^(\d+)([dwm])$/.exec(nextLower) : null;
+    if (inRel && !(inRel[2] === "m" && Number(inRel[1]) > MAX_IN_MONTHS)) {
+      const scheduled = parseDateToken(`+${inRel[1]}${inRel[2]}`, todayISO)!;
+      return { words: 2, set: { scheduled }, endOnly: inRel[2] === "d" };
+    }
+    const pair = monthDayPair(lower, nextLower, todayISO);
+    if (pair) return { words: 2, set: { scheduled: pair } };
+  }
+
+  // "1h30m", or "1h 30m" as two words.
+  for (const n of [1, 2]) {
+    const both = /^(\d+)hr?s?(\d+)m(?:ins?)?$/.exec(words.slice(i, i + n).join("").toLowerCase());
+    if (both) return { words: n, set: { minutes: toMinutes(Number(both[1]) * 60 + Number(both[2])) } };
+  }
+
+  const dur = /^(\d+(?:\.\d+)?)(m|min|mins|h|hr|hrs|d|day|days)$/.exec(lower);
+  if (dur) {
+    const n = parseFloat(dur[1]);
+    const unit = dur[2][0];
+    const minutes = toMinutes(unit === "h" ? n * 60 : unit === "d" ? n * 60 * 24 : n);
+    return { words: 1, set: { minutes }, endOnly: dur[2] === "d" };
+  }
+
+  const time = parseTimeToken(lower);
+  if (time) return { words: 1, set: { dueTime: time } };
+
+  // "every monday" counts anywhere; "every day / week / month" only at the end, like daily.
+  if (lower === "every" && nextLower !== undefined) {
+    // hasOwn, not "in": "every constructor" is not a day.
+    if (Object.hasOwn(WEEKDAY_NAMES, nextLower)) {
+      const scheduled = parseDateToken(nextLower, todayISO)!;
+      return { words: 2, set: { scheduled, recurrence: { freq: "weekly", interval: 1 } } };
+    }
+    const unit = /^(day|week|month)$/.exec(nextLower);
+    if (unit) {
+      const freq: RecurrenceFreq = unit[1] === "day" ? "daily" : unit[1] === "week" ? "weekly" : "monthly";
+      return { words: 2, set: { recurrence: { freq, interval: 1 } }, endOnly: true };
+    }
+  }
+
+  const recurrence = parseRecurrenceToken(lower);
+  if (recurrence) {
+    const endOnly = lower === "daily" || lower === "weekly" || lower === "monthly";
+    if (nextLower === "when" && words[i + 2]?.toLowerCase() === "done") {
+      return { words: 3, set: { recurrence: { ...recurrence, from: "done" } }, endOnly };
+    }
+    return { words: 1, set: { recurrence }, endOnly };
+  }
+
+  const day = parseDateToken(lower, todayISO, dateOrder);
+  if (day) return { words: 1, set: { scheduled: day }, endOnly: EVERYDAY_WEEKDAYS.has(lower) };
+
+  return null;
+}
 
 /**
  * Turns "call dentist thu 30m p1 3pm weekly #health @calls" into a task.
  * Everything is optional. With no day token `scheduled` is undefined and the
  * caller picks the default (today, or the inbox); capture has to stay faster
- * than the thought that prompted it. Bare text is a 30-minute task.
- * Tokens are case-insensitive and may sit anywhere in the text.
+ * than the thought that prompted it. Bare text plans 30 minutes, marked noEstimate.
+ * Tokens are case-insensitive and may sit anywhere in the text, except those
+ * marked (end): they are everyday words too, so they only count when nothing
+ * but other tokens follow. "Buy sun cream" keeps its sun; "Gym sat 3pm" is Saturday.
  *
- *   #project   assigns/creates a list (first one wins)
+ *   #project   assigns/creates a list (first one wins). Existing names may have
+ *              spaces; #"Two Words" ends the name where you say.
  *   @tag       adds a free tag (repeatable)
  *   p1/p2/p3   priority
- *   30m / 2h / 3d   estimate, any length (a task can be its own miniproject)
- *   today/tod, tomorrow/tmrw/tom, thu, +3d, +2w, +1m   the day to schedule it
- *   in 3d / in 2w / in 1m           two-word relative day
+ *   30m / 2h / 1h 30m   estimate, any length (a task can be its own miniproject)
+ *   3d (end)   the same in days
+ *   today, tomorrow/tmrw, wed, thu, +3d, +2w, +1m   the day to schedule it
+ *   sun / sat (end)                 the full names count anywhere
+ *   in 2w / in 1m, in 3d (end)      two-word relative day
+ *   in 4m and up   neither months nor minutes: both words stay in the title
  *   nov12 / 12nov / nov 12 / 12 nov / jan 3   a date (past this year = next year)
  *   11/12      day/month by default, month/day when dateOrder is "mdy"
  *   2026-11-12   ISO date
  *   next week / nextweek   next Monday
  *   eow        Friday of this week (today if Friday, else the coming Friday)
  *   wknd       the coming Saturday (today if Saturday)
- *   nodate / inbox   no day at all (scheduled null). Consumed wherever it
- *              appears, so "inbox zero" becomes the title "zero" in the inbox.
+ *   nodate     no day at all (scheduled null)
  *   from:<date>   hidden until that day (startOn)
  *   until:<date>  expires after that day (expiresOn)
  *   3pm / 15:00   a due time on that day (11:12 is a time, never a date)
  *   !10m / !1h    reminder lead time (reminderMinutes; separate from the 30m estimate)
  *   *          commit to Today (a lone * word)
- *   daily / weekly / monthly / every2w   recurrence
- *   weekly! / every2w! / weekly when done   repeat from the day it is finished
+ *   daily / weekly / monthly (end), every2w   recurrence
+ *   every monday    weekly, from the next Monday (any weekday, anywhere)
+ *   every day / week / month (end)   the same as daily / weekly / monthly
+ *   weekly! / every2w! / weekly when done (end)   repeat from the day it is finished
  * Invalid dates (31/02, nov31) are not dates and stay in the title.
  */
 export function parseQuickAdd(
   raw: string,
   now = new Date(),
-  opts?: { dateOrder?: DateOrder },
+  opts: ParseOptions = {},
 ): ParsedQuickAdd {
-  const dateOrder = opts?.dateOrder ?? "dmy";
   const todayISO = toISODate(now);
-  let minutes: Duration | undefined;
-  let priority: Priority = 0;
-  let projectName: string | undefined;
-  const tags: string[] = [];
-  let scheduled: string | null | undefined;
-  let startOn: string | undefined;
-  let expiresOn: string | undefined;
-  let reminderMinutes: number | undefined;
-  let commit: boolean | undefined;
-  let dueTime: string | undefined;
-  let recurrence: Recurrence | undefined;
+  const spots = [...raw.matchAll(/\S+/g)];
+  const words = spots.map((m) => m[0]);
 
-  const kept: string[] = [];
-  const words = raw.trim().split(/\s+/);
-
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    const lower = word.toLowerCase();
-    const nextLower = words[i + 1]?.toLowerCase();
-
-    if (lower.startsWith("#") && word.length > 1 && !projectName) {
-      projectName = word.slice(1);
-      continue;
-    }
-
-    if (lower.startsWith("@") && word.length > 1) {
-      tags.push(word.slice(1).toLowerCase());
-      continue;
-    }
-
-    const p = /^p([123])$/.exec(lower);
-    if (p) {
-      priority = Number(p[1]) as Priority;
-      continue;
-    }
-
-    const rem = /^!(\d+)(m|h)$/.exec(lower);
-    if (rem) {
-      reminderMinutes = Number(rem[1]) * (rem[2] === "h" ? 60 : 1);
-      continue;
-    }
-
-    if (word === "*") {
-      commit = true;
-      continue;
-    }
-
-    const bound = /^(from|until):(.+)$/.exec(lower);
-    if (bound) {
-      const date = parseDateToken(bound[2], todayISO, dateOrder);
-      if (date) {
-        if (bound[1] === "from") startOn = date;
-        else expiresOn = date;
-        continue;
-      }
-    }
-
-    if (lower === "nodate" || lower === "inbox") {
-      scheduled = null;
-      continue;
-    }
-
-    // Two-word day forms.
-    if (nextLower !== undefined) {
-      if (lower === "next" && nextLower === "week") {
-        scheduled = parseDateToken("nextweek", todayISO)!;
-        i++;
-        continue;
-      }
-      if (lower === "in") {
-        const inRel = /^(\d+)([dwm])$/.exec(nextLower);
-        if (inRel) {
-          scheduled = parseDateToken(`+${inRel[1]}${inRel[2]}`, todayISO)!;
-          i++;
-          continue;
-        }
-      }
-      const pair = monthDayPair(lower, nextLower, todayISO);
-      if (pair) {
-        scheduled = pair;
-        i++;
-        continue;
-      }
-    }
-
-    const dur = /^(\d+(?:\.\d+)?)(m|min|mins|h|hr|hrs|d|day|days)$/.exec(lower);
-    if (dur) {
-      const n = parseFloat(dur[1]);
-      const unit = dur[2][0];
-      minutes = toMinutes(unit === "h" ? n * 60 : unit === "d" ? n * 60 * 24 : n);
-      continue;
-    }
-
-    const time = parseTimeToken(lower);
-    if (time) {
-      dueTime = time;
-      continue;
-    }
-
-    const rec = parseRecurrenceToken(lower);
-    if (rec) {
-      if (words[i + 1]?.toLowerCase() === "when" && words[i + 2]?.toLowerCase() === "done") {
-        rec.from = "done";
-        i += 2;
-      }
-      recurrence = rec;
-      continue;
-    }
-
-    const day = parseDateToken(lower, todayISO, dateOrder);
-    if (day) {
-      scheduled = day;
-      continue;
-    }
-
-    kept.push(word);
+  const found: { at: number; detail: Detail }[] = [];
+  // Where the closing run of details starts: just after the last title word.
+  let tail = 0;
+  for (let i = 0; i < words.length; ) {
+    const detail = readDetail(words, i, todayISO, opts);
+    if (detail) found.push({ at: i, detail });
+    else tail = i + 1;
+    i += detail?.words ?? 1;
   }
 
-  const title = kept.join(" ").trim();
+  const set: Detail["set"] = {};
+  const tags: string[] = [];
+  const taken: ParsedQuickAdd["taken"] = [];
+  const kept = [...words];
+  for (const { at, detail } of found) {
+    if (detail.endOnly && at < tail) continue;
+    if (detail.set.projectName && set.projectName) continue;
+    const { tag, ...rest } = detail.set;
+    if (tag) tags.push(tag);
+    Object.assign(set, rest);
+    kept.fill("", at, at + detail.words);
+    const last = spots[at + detail.words - 1];
+    taken.push({
+      start: spots[at].index,
+      end: last.index + last[0].length,
+      ...(rest.projectName ? { project: true } : {}),
+    });
+  }
+
+  const title = kept.filter(Boolean).join(" ");
 
   return {
     title: title || raw.trim(),
-    projectName,
+    projectName: set.projectName,
     tags,
-    priority,
-    minutes: minutes ?? 30,
-    scheduled,
-    startOn,
-    expiresOn,
-    reminderMinutes,
-    commit,
-    dueTime,
-    recurrence,
+    priority: set.priority ?? 0,
+    minutes: set.minutes ?? 30,
+    noEstimate: set.minutes === undefined || undefined,
+    scheduled: set.scheduled,
+    startOn: set.startOn,
+    expiresOn: set.expiresOn,
+    reminderMinutes: set.reminderMinutes,
+    commit: set.commit,
+    dueTime: set.dueTime,
+    recurrence: set.recurrence,
+    taken,
   };
 }

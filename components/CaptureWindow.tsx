@@ -1,12 +1,22 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import QuickAdd from "@/components/QuickAdd";
 
 const ID = "doem-capture";
 
-/** The 560x64 global-capture window: the composer and nothing else. */
+/** The 560x64 global-capture window: the composer, and below it the project list while one is open. */
 export default function CaptureWindow() {
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => window.doem?.resizeCapture?.(root.offsetHeight));
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
@@ -23,13 +33,14 @@ export default function CaptureWindow() {
   }, []);
 
   return (
-    <div className="p-1.5">
+    <div ref={rootRef} className="p-1.5">
       <QuickAdd
         id={ID}
         defaultScheduled={null}
         autoFocus
         saveOnWindowBlur
         dumpPreview={false}
+        inlineSuggestions
         onSaved={({ stay }) => {
           window.doem?.captureSaved?.();
           if (!stay) window.doem?.closeCapture?.();
